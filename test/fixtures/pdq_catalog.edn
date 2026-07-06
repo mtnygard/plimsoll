@@ -1,0 +1,619 @@
+{:catalog :pdq-7.0.0-r-demo-catalog
+ :source {:distribution-url "https://sourceforge.net/projects/pdq-qnm-pkg/files/PDQ%20source/7.0.0/PDQ-7.0.0.tar.gz/download"
+          :distribution-file "PDQ-7.0.0.tar.gz"
+          :distribution-sha1 "bd4ce86948a1e762cf246437c02628be98c58f7b"
+          :retrieved-at "2026-07-06"
+          :demo-root "pdq/interfaces/R/pdq/demo"
+          :note "Expected values are from the public PDQ 7.0.0 R demo models. Where the demo does not print a compact selected-output block, the expected values are the standard product-form values represented by the PDQ model."}
+ :examples
+ [{:id :pdq-demo-mm1
+   :source {:pdq-file "pdq/interfaces/R/pdq/demo/mm1.R"
+            :pdq-demo "mm1"
+            :pdq-version "7.0.0"
+            :model "Single server single open queue"}
+   :tolerance {:absolute 1.0e-6 :relative 1.0e-6}
+   :model {:id :pdq-demo-mm1
+           :resources [{:id :Cashier :servers 1 :kind :queue}]
+           :classes [{:id :Customers
+                      :type :open
+                      :arrival-rate 75.0
+                      :demands {:Cashier 0.01}}]}
+   :expected {:classes {:Customers {:throughput 75.0
+                                    :response-time 0.04
+                                    :queue-length 3.0}}
+              :nodes {:Cashier {:utilization 0.75
+                                :utilization-per-server 0.75
+                                :residence-time 0.04
+                                :queue-length 3.0
+                                :classes {:Customers {:service-demand 0.01
+                                                       :residence-time 0.04
+                                                       :queue-length 3.0
+                                                       :utilization 0.75}}}}}}
+
+  {:id :pdq-demo-mm1n
+   :source {:pdq-file "pdq/interfaces/R/pdq/demo/mm1n.R"
+            :pdq-demo "mm1n"
+            :pdq-version "7.0.0"
+            :model "Single server single closed queue"}
+   :tolerance {:absolute 1.0e-6 :relative 1.0e-6}
+   :model {:id :pdq-demo-mm1n
+           :resources [{:id :CPU :servers 1 :kind :queue}]
+           :classes [{:id :compile
+                      :type :closed
+                      :customers 100
+                      :think-time 300.0
+                      :demands {:CPU 0.63}}]}
+   :expected {:classes {:compile {:throughput 0.33245315287694555
+                                  :response-time 0.7942596863085922
+                                  :queue-length 0.2640541369163452}}
+              :nodes {:CPU {:utilization 0.2094454863124757
+                            :utilization-per-server 0.2094454863124757
+                            :residence-time 0.7942596863085922
+                            :queue-length 0.2640541369163452
+                            :classes {:compile {:service-demand 0.63
+                                                 :residence-time 0.7942596863085922
+                                                 :queue-length 0.2640541369163452
+                                                 :utilization 0.2094454863124757}}}}}}
+
+  {:id :pdq-demo-mmm
+   :source {:pdq-file "pdq/interfaces/R/pdq/demo/mmm.R"
+            :pdq-demo "mmm"
+            :pdq-version "7.0.0"
+            :model "Multiserver single open queue"}
+   :tolerance {:absolute 1.0e-6 :relative 1.0e-6}
+   :model {:id :pdq-demo-mmm
+           :resources [{:id :server :servers 3 :kind :queue}]
+           :classes [{:id :work
+                      :type :open
+                      :arrival-rate 2.0
+                      :demands {:server 1.0}}]}
+   :expected {:classes {:work {:throughput 2.0
+                               :response-time 1.4444444444444444
+                               :queue-length 2.888888888888889}}
+              :nodes {:server {:utilization 2.0
+                               :utilization-per-server 0.6666666666666666
+                               :residence-time 1.4444444444444444
+                               :queue-length 2.888888888888889
+                               :classes {:work {:service-demand 1.0
+                                                 :residence-time 1.4444444444444444
+                                                 :queue-length 2.888888888888889
+                                                 :utilization 2.0}}}}}}
+
+  {:id :pdq-demo-spamcan
+   :source {:pdq-file "pdq/interfaces/R/pdq/demo/spamcan.R"
+            :pdq-demo "spamcan"
+            :pdq-version "7.0.0"
+            :model "Simple M/M/4 model"}
+   :tolerance {:absolute 1.0e-6 :relative 1.0e-6}
+   :model {:id :pdq-demo-spamcan
+           :resources [{:id :spamCan :servers 4 :kind :queue}]
+           :classes [{:id :Email
+                      :type :open
+                      :arrival-rate 0.66
+                      :demands {:spamCan 6.0}}]}
+   :expected {:classes {:Email {:throughput 0.66
+                                :response-time 152.6857764139729
+                                :queue-length 100.77261243322211}}
+              :nodes {:spamCan {:utilization 3.96
+                                :utilization-per-server 0.99
+                                :residence-time 152.6857764139729
+                                :queue-length 100.77261243322211
+                                :classes {:Email {:service-demand 6.0
+                                                  :residence-time 152.6857764139729
+                                                  :queue-length 100.77261243322211
+                                                  :utilization 3.96}}}}}}
+
+  {:id :pdq-demo-multiwo
+   :source {:pdq-file "pdq/interfaces/R/pdq/demo/multiwo.R"
+            :pdq-demo "multiwo"
+            :pdq-version "7.0.0"
+            :model "Multiple open workloads in PDQ 7.0"
+            :selected-output-note "multiwo.R prints selected WflowA outputs for comparison with QSP Example 7.2"}
+   :tolerance {:absolute 1.0e-6 :relative 1.0e-6}
+   :model {:id :pdq-demo-multiwo
+           :resources [{:id :CPU :servers 1 :kind :queue}
+                       {:id :DSK :servers 1 :kind :queue}]
+           :classes [{:id :WflowA
+                      :type :open
+                      :arrival-rate 0.15789473684210525
+                      :demands {:CPU {:visits 10.0 :service-time 0.1}
+                                :DSK {:visits 9.0 :service-time 0.3333333333333333}}}
+                     {:id :WflowB
+                      :type :open
+                      :arrival-rate 0.10526315789473684
+                      :demands {:CPU {:visits 5.0 :service-time 0.4}
+                                :DSK {:visits 4.0 :service-time 1.0}}}]}
+   :expected {:classes {:WflowA {:throughput 0.15789473684210525
+                                 :response-time 30.083333333333304
+                                 :queue-length 4.749999999999995}
+                        :WflowB {:throughput 0.10526315789473684
+                                 :response-time 41.16666666666663
+                                 :queue-length 4.3333333333333295}}
+              :nodes {:CPU {:utilization 0.368421052631579
+                            :utilization-per-server 0.368421052631579
+                            :queue-length 0.5833333333333334
+                            :classes {:WflowA {:service-demand 1.0
+                                                :residence-time 1.5833333333333335
+                                                :queue-length 0.25
+                                                :utilization 0.15789473684210528}
+                                      :WflowB {:service-demand 2.0
+                                                :residence-time 3.166666666666667
+                                                :queue-length 0.33333333333333337
+                                                :utilization 0.21052631578947367}}}
+                      :DSK {:utilization 0.894736842105263
+                            :utilization-per-server 0.894736842105263
+                            :queue-length 8.499999999999991
+                            :classes {:WflowA {:service-demand 3.0
+                                                :residence-time 28.49999999999997
+                                                :queue-length 4.499999999999996
+                                                :utilization 0.47368421052631576}
+                                      :WflowB {:service-demand 4.0
+                                                :residence-time 37.999999999999964
+                                                :queue-length 3.999999999999996
+                                                :utilization 0.42105263157894735}}}}}}
+
+  {:id :pdq-demo-bookstore
+   :source {:pdq-file "pdq/interfaces/R/pdq/demo/bookstore.R"
+            :pdq-demo "bookstore"
+            :pdq-version "7.0.0"
+            :model "Two multiserver nodes in tandem"}
+   :tolerance {:absolute 1.0e-6 :relative 1.0e-6}
+   :model {:id :pdq-demo-bookstore
+           :resources [{:id :Browsing :servers 3000 :kind :queue}
+                       {:id :Checkout :servers 4 :kind :queue}]
+           :classes [{:id :Customers
+                      :type :open
+                      :arrival-rate 0.6666666666666666
+                      :demands {:Browsing 45.0
+                                :Checkout 4.0}}]}
+   :expected {:classes {:Customers {:throughput 0.6666666666666666
+                                    :response-time 50.13525498891352
+                                    :queue-length 33.42350332594235}}
+              :nodes {:Browsing {:utilization 30.0
+                                 :utilization-per-server 0.01
+                                 :residence-time 45.0
+                                 :queue-length 30.0}
+                      :Checkout {:utilization 2.6666666666666665
+                                 :utilization-per-server 0.6666666666666666
+                                 :residence-time 5.135254988913525
+                                 :queue-length 3.4235033259423497}}}}
+
+  {:id :pdq-demo-passport
+   :source {:pdq-file "pdq/interfaces/R/pdq/demo/passport.R"
+            :pdq-demo "passport"
+            :pdq-version "7.0.0"
+            :model "Jackson network with feedback represented as visit-adjusted demands"}
+   :tolerance {:absolute 1.0e-6 :relative 1.0e-6}
+   :model {:id :pdq-demo-passport
+           :resources [{:id :Window1 :servers 1 :kind :queue}
+                       {:id :Window2 :servers 1 :kind :queue}
+                       {:id :Window3 :servers 1 :kind :queue}
+                       {:id :Window4 :servers 1 :kind :queue}]
+           :classes [{:id :Applicant
+                      :type :open
+                      :arrival-rate 0.004166666666666667
+                      :demands {:Window1 20.0
+                                :Window2 226.53061224489795
+                                :Window3 232.6530612244898
+                                :Window4 60.0}}]}
+   :expected {:classes {:Applicant {:throughput 0.004166666666666667
+                                    :response-time 11738.181818181809
+                                    :queue-length 48.90909090909087}}
+              :nodes {:Window1 {:utilization 0.08333333333333333
+                                :residence-time 21.818181818181817
+                                :queue-length 0.0909090909090909}
+                      :Window2 {:utilization 0.9438775510204082
+                                :residence-time 4036.363636363636
+                                :queue-length 16.818181818181817}
+                      :Window3 {:utilization 0.9693877551020408
+                                :residence-time 7599.999999999991
+                                :queue-length 31.66666666666663}
+                      :Window4 {:utilization 0.25
+                                :residence-time 80.0
+                                :queue-length 0.3333333333333333}}}}
+
+  {:id :pdq-demo-ebiz
+   :source {:pdq-file "pdq/interfaces/R/pdq/demo/ebiz.R"
+            :pdq-demo "ebiz"
+            :pdq-version "7.0.0"
+            :model "Closed 3-tier business application"}
+   :tolerance {:absolute 1.0e-6 :relative 1.0e-6}
+   :model {:id :pdq-demo-ebiz
+           :resources [{:id :WebServer :servers 1 :kind :queue}
+                       {:id :AppServer :servers 1 :kind :queue}
+                       {:id :DBMServer :servers 1 :kind :queue}
+                       {:id :DummySvr :servers 1 :kind :queue}]
+           :classes [{:id :eBiz-tx
+                      :type :closed
+                      :customers 10
+                      :think-time 0.0
+                      :demands {:WebServer 0.0098
+                                :AppServer 0.0025
+                                :DBMServer 0.00072
+                                :DummySvr 0.0098}}]}
+   :expected {:classes {:eBiz-tx {:throughput 92.3945250470446
+                                  :response-time 0.10823152123903762
+                                  :queue-length 10.0}}
+              :nodes {:WebServer {:utilization 0.905466345461037
+                                  :residence-time 0.05211234716466157
+                                  :queue-length 4.814895565365607}
+                      :AppServer {:utilization 0.2309863126176115
+                                  :residence-time 0.003236167684062515
+                                  :queue-length 0.29900417614155034}
+                      :DBMServer {:utilization 0.06652405803387211
+                                  :residence-time 0.0007706592256519674
+                                  :queue-length 0.07120469312723669}
+                      :DummySvr {:utilization 0.905466345461037
+                                 :residence-time 0.05211234716466157
+                                 :queue-length 4.814895565365607}}}}
+
+  {:id :pdq-demo-httpd
+   :source {:pdq-file "pdq/interfaces/R/pdq/demo/httpd.R"
+            :pdq-demo "httpd"
+            :pdq-version "7.0.0"
+            :model "Closed HTTPd prefork model with one master and sixteen slave nodes"}
+   :tolerance {:absolute 1.0e-6 :relative 1.0e-6}
+   :model {:id :pdq-demo-httpd
+           :resources [{:id :master :servers 1 :kind :queue}
+                       {:id :slave1 :servers 1 :kind :queue}
+                       {:id :slave2 :servers 1 :kind :queue}
+                       {:id :slave3 :servers 1 :kind :queue}
+                       {:id :slave4 :servers 1 :kind :queue}
+                       {:id :slave5 :servers 1 :kind :queue}
+                       {:id :slave6 :servers 1 :kind :queue}
+                       {:id :slave7 :servers 1 :kind :queue}
+                       {:id :slave8 :servers 1 :kind :queue}
+                       {:id :slave9 :servers 1 :kind :queue}
+                       {:id :slave10 :servers 1 :kind :queue}
+                       {:id :slave11 :servers 1 :kind :queue}
+                       {:id :slave12 :servers 1 :kind :queue}
+                       {:id :slave13 :servers 1 :kind :queue}
+                       {:id :slave14 :servers 1 :kind :queue}
+                       {:id :slave15 :servers 1 :kind :queue}
+                       {:id :slave16 :servers 1 :kind :queue}]
+           :classes [{:id :homepage
+                      :type :closed
+                      :customers 5
+                      :think-time 0.0
+                      :demands {:master 0.0109
+                                :slave1 0.000275
+                                :slave2 0.000275
+                                :slave3 0.000275
+                                :slave4 0.000275
+                                :slave5 0.000275
+                                :slave6 0.000275
+                                :slave7 0.000275
+                                :slave8 0.000275
+                                :slave9 0.000275
+                                :slave10 0.000275
+                                :slave11 0.000275
+                                :slave12 0.000275
+                                :slave13 0.000275
+                                :slave14 0.000275
+                                :slave15 0.000275
+                                :slave16 0.000275}}]}
+   :expected {:classes {:homepage {:throughput 91.73345894240407
+                                   :response-time 0.054505739319601024
+                                   :queue-length 5.0}}
+              :nodes {:master {:utilization 0.9998947024722044
+                               :residence-time 0.049992005513755405
+                               :queue-length 4.585939585244519}
+                      :slave1 {:utilization 0.02522670120916112
+                               :residence-time 0.0002821083628653513
+                               :queue-length 0.025878775922217535}
+                      :slave16 {:utilization 0.02522670120916112
+                                :residence-time 0.0002821083628653513
+                                :queue-length 0.025878775922217535}}}}
+
+  {:id :pdq-demo-allen
+   :source {:pdq-file "pdq/interfaces/R/pdq/demo/allen.R"
+            :pdq-demo "allen"
+            :pdq-version "7.0.0"
+            :model "Multiple closed workloads from Arnold Allen Example 6.3.4"}
+   :tolerance {:absolute 1.0e-6 :relative 1.0e-6}
+   :model {:id :pdq-demo-allen
+           :resources [{:id :node1 :servers 1 :kind :queue}
+                       {:id :node2 :servers 1 :kind :queue}
+                       {:id :node3 :servers 1 :kind :queue}]
+           :classes [{:id :term1
+                      :type :closed
+                      :customers 5
+                      :think-time 20.0
+                      :demands {:node1 0.50 :node2 0.04 :node3 0.06}}
+                     {:id :term2
+                      :type :closed
+                      :customers 10
+                      :think-time 30.0
+                      :demands {:node1 0.40 :node2 0.20 :node3 0.30}}
+                     {:id :batch
+                      :type :closed
+                      :customers 5
+                      :think-time 0.0
+                      :demands {:node1 1.20 :node2 0.05 :node3 0.06}}]}
+   :expected {:classes {:term1 {:throughput 0.209977208033132
+                                :response-time 3.81210821324502
+                                :queue-length 0.8004558393373606}
+                        :term2 {:throughput 0.2979966447226633
+                                :response-time 3.557424813647501
+                                :queue-length 1.0601006583201011}
+                        :batch {:throughput 0.6465102987934682
+                                :response-time 7.733828849023921
+                                :queue-length 5.0}}
+              :nodes {:node1 {:utilization 0.9999996204577931
+                              :queue-length 6.586663955358775}
+                      :node2 {:utilization 0.10032393220553135
+                              :queue-length 0.11110854353055216}
+                      :node3 {:utilization 0.140788243826395
+                              :queue-length 0.16278399876813432}}}}
+
+  {:id :pdq-demo-cloud-10
+   :source {:pdq-file "pdq/interfaces/R/pdq/demo/cloud.R"
+            :pdq-demo "cloud"
+            :pdq-version "7.0.0"
+            :model "MSC solver load point below thread capacity"
+            :requests 10}
+   :tolerance {:absolute 1.0e-6 :relative 1.0e-6}
+   :model {:id :pdq-demo-cloud-10
+           :resources [{:id :Threads :servers 300 :kind :msc}]
+           :classes [{:id :Requests
+                      :type :closed
+                      :customers 10
+                      :think-time 0.0
+                      :demands {:Threads 0.444}}]}
+   :expected {:classes {:Requests {:throughput 22.52252252252252
+                                   :response-time 0.444
+                                   :queue-length 10.0}}
+              :nodes {:Threads {:utilization 10.0
+                                :utilization-per-server 0.03333333333333333
+                                :residence-time 0.444
+                                :queue-length 10.0}}}}
+
+  {:id :pdq-demo-cloud-290
+   :source {:pdq-file "pdq/interfaces/R/pdq/demo/cloud.R"
+            :pdq-demo "cloud"
+            :pdq-version "7.0.0"
+            :model "MSC solver load point just below thread capacity"
+            :requests 290}
+   :tolerance {:absolute 1.0e-6 :relative 1.0e-6}
+   :model {:id :pdq-demo-cloud-290
+           :resources [{:id :Threads :servers 300 :kind :msc}]
+           :classes [{:id :Requests
+                      :type :closed
+                      :customers 290
+                      :think-time 0.0
+                      :demands {:Threads 0.444}}]}
+   :expected {:classes {:Requests {:throughput 653.1531531531532
+                                   :response-time 0.44399999999999995
+                                   :queue-length 290.0}}
+              :nodes {:Threads {:utilization 290.0
+                                :utilization-per-server 0.9666666666666667
+                                :residence-time 0.44399999999999995
+                                :queue-length 290.0}}}}
+
+  {:id :pdq-demo-cloud-310
+   :source {:pdq-file "pdq/interfaces/R/pdq/demo/cloud.R"
+            :pdq-demo "cloud"
+            :pdq-version "7.0.0"
+            :model "MSC solver load point above thread capacity"
+            :requests 310}
+   :tolerance {:absolute 1.0e-6 :relative 1.0e-6}
+   :model {:id :pdq-demo-cloud-310
+           :resources [{:id :Threads :servers 300 :kind :msc}]
+           :classes [{:id :Requests
+                      :type :closed
+                      :customers 310
+                      :think-time 0.0
+                      :demands {:Threads 0.444}}]}
+   :expected {:classes {:Requests {:throughput 675.6756756756756
+                                   :response-time 0.45880000000000004
+                                   :queue-length 310.0}}
+              :nodes {:Threads {:utilization 300.0
+                                :utilization-per-server 1.0
+                                :residence-time 0.45880000000000004
+                                :queue-length 310.0}}}}
+
+  {:id :pdq-demo-cloud-490
+   :source {:pdq-file "pdq/interfaces/R/pdq/demo/cloud.R"
+            :pdq-demo "cloud"
+            :pdq-version "7.0.0"
+            :model "MSC solver high-load point from cloud.R request sequence"
+            :requests 490}
+   :tolerance {:absolute 1.0e-6 :relative 1.0e-6}
+   :model {:id :pdq-demo-cloud-490
+           :resources [{:id :Threads :servers 300 :kind :msc}]
+           :classes [{:id :Requests
+                      :type :closed
+                      :customers 490
+                      :think-time 0.0
+                      :demands {:Threads 0.444}}]}
+   :expected {:classes {:Requests {:throughput 675.6756756756756
+                                   :response-time 0.7252000000000001
+                                   :queue-length 490.0}}
+              :nodes {:Threads {:utilization 300.0
+                                :utilization-per-server 1.0
+                                :residence-time 0.7252000000000001
+                                :queue-length 490.0}}}}
+
+  {:id :pdq-demo-dbcluster
+   :source {:pdq-file "pdq/interfaces/R/pdq/demo/DBcluster.R"
+            :pdq-demo "DBcluster"
+            :pdq-version "7.0.0"
+            :model "Parallel DSS database cluster"}
+   :tolerance {:absolute 1.0e-6 :relative 1.0e-6}
+   :model-builder {:kind :dbcluster
+                   :users 800
+                   :think 10.0
+                   :sfep 0.10
+                   :sbep 0.60
+                   :sdsu 1.20
+                   :nfep 15
+                   :nbep 50
+                   :ndsu 100}
+   :expected {:classes {:query {:throughput 53.0300922709659
+                                :response-time 5.085774241392408
+                                :queue-length 269.69907729034134}}
+              :nodes {:FEP1 {:utilization 0.35353394847310604
+                             :residence-time 0.01030555686422145
+                             :queue-length 0.5465046314133495}
+                      :BEP1 {:utilization 0.6363611072515908
+                             :residence-time 0.03287460592286055
+                             :queue-length 1.7433433854609373}
+                      :DSU1 {:utilization 0.6363611072515908
+                             :residence-time 0.03287460592286055
+                             :queue-length 1.7433433854609373}}}}
+
+  {:id :pdq-demo-moreq-k1-n200
+   :source {:pdq-file "pdq/interfaces/R/pdq/demo/moreq.R"
+            :pdq-demo "moreq"
+            :pdq-version "7.0.0"
+            :model "Closed QNM sweep point with one queue"
+            :queues 1
+            :clients 200}
+   :tolerance {:absolute 1.0e-6 :relative 1.0e-6}
+   :model-builder {:kind :moreq
+                   :clients 200
+                   :queues 1
+                   :think 0.008
+                   :service-time 0.5}
+   :expected {:classes {:tasks {:throughput 2.0
+                                :response-time 99.992
+                                :queue-length 199.984}}
+              :nodes {:n1 {:utilization 1.0
+                           :residence-time 99.992
+                           :queue-length 199.984}}}}
+
+  {:id :pdq-demo-moreq-k50-n200
+   :source {:pdq-file "pdq/interfaces/R/pdq/demo/moreq.R"
+            :pdq-demo "moreq"
+            :pdq-version "7.0.0"
+            :model "Closed QNM sweep point with fifty queues"
+            :queues 50
+            :clients 200}
+   :tolerance {:absolute 1.0e-6 :relative 1.0e-6}
+   :model-builder {:kind :moreq
+                   :clients 200
+                   :queues 50
+                   :think 0.008
+                   :service-time 0.5}
+   :expected {:classes {:tasks {:throughput 1.6064053069175692
+                                :response-time 124.49358072732436
+                                :queue-length 199.9871487575447}}
+              :nodes {:n1 {:utilization 0.8032026534587846
+                           :residence-time 2.4898716145464856
+                           :queue-length 3.999742975150891}
+                      :n50 {:utilization 0.8032026534587846
+                            :residence-time 2.4898716145464856
+                            :queue-length 3.999742975150891}}}}
+
+  {:id :pdq-demo-morez-z0-n300
+   :source {:pdq-file "pdq/interfaces/R/pdq/demo/morez.R"
+            :pdq-demo "morez"
+            :pdq-version "7.0.0"
+            :model "Closed QNM sweep point with zero think time"
+            :clients 300
+            :think 0.0}
+   :tolerance {:absolute 1.0e-6 :relative 1.0e-6}
+   :model-builder {:kind :morez
+                   :clients 300
+                   :think 0.0
+                   :service-time 0.02}
+   :expected {:classes {:w {:throughput 49.668874172185426
+                            :response-time 6.040000000000001
+                            :queue-length 300.0}}
+              :nodes {:n1 {:utilization 0.9933774834437086
+                           :residence-time 2.0133333333333336
+                           :queue-length 100.0}}}}
+
+  {:id :pdq-demo-morez-z3-2-n300
+   :source {:pdq-file "pdq/interfaces/R/pdq/demo/morez.R"
+            :pdq-demo "morez"
+            :pdq-version "7.0.0"
+            :model "Closed QNM sweep point with high think time"
+            :clients 300
+            :think 3.2}
+   :tolerance {:absolute 1.0e-6 :relative 1.0e-6}
+   :model-builder {:kind :morez
+                   :clients 300
+                   :think 3.2
+                   :service-time 0.02}
+   :expected {:classes {:w {:throughput 49.30135764542662
+                            :response-time 2.8850251256281405
+                            :queue-length 142.23565553463484}}
+              :nodes {:n1 {:utilization 0.9860271529085324
+                           :residence-time 0.9616750418760469
+                           :queue-length 47.41188517821161}}}}
+
+  {:id :pdq-demo-diskoptim-f0-67
+   :source {:pdq-file "pdq/interfaces/R/pdq/demo/diskoptim.R"
+            :pdq-demo "diskoptim"
+            :pdq-version "7.0.0"
+            :model "Disk optimization sweep starting point"
+            :fast-fraction 0.67}
+   :tolerance {:absolute 1.0e-6 :relative 1.0e-6}
+   :model-builder {:kind :diskoptim
+                   :fast-fraction 0.67
+                   :io-rate 166.66666666666666
+                   :fast-service 0.005
+                   :slow-service 0.015}
+   :expected {:classes {:fastIOs {:throughput 111.66666666666667
+                                  :response-time 0.011320754716981133
+                                  :queue-length 1.2641509433962266}
+                        :slowIOs {:throughput 54.99999999999999
+                                  :response-time 0.08571428571428563
+                                  :queue-length 4.714285714285709}}
+              :nodes {:FastDisk {:utilization 0.5583333333333333
+                                 :residence-time 0.011320754716981133
+                                 :queue-length 1.2641509433962266}
+                      :SlowDisk {:utilization 0.8249999999999998
+                                 :residence-time 0.08571428571428563
+                                 :queue-length 4.714285714285709}}}}
+
+  {:id :pdq-demo-diskoptim-f0-75
+   :source {:pdq-file "pdq/interfaces/R/pdq/demo/diskoptim.R"
+            :pdq-demo "diskoptim"
+            :pdq-version "7.0.0"
+            :model "Disk optimization balanced point"
+            :fast-fraction 0.75}
+   :tolerance {:absolute 1.0e-6 :relative 1.0e-6}
+   :model-builder {:kind :diskoptim
+                   :fast-fraction 0.75
+                   :io-rate 166.66666666666666
+                   :fast-service 0.005
+                   :slow-service 0.015}
+   :expected {:classes {:fastIOs {:throughput 125.0
+                                  :response-time 0.013333333333333332
+                                  :queue-length 1.6666666666666665}
+                        :slowIOs {:throughput 41.666666666666664
+                                  :response-time 0.03999999999999998
+                                  :queue-length 1.6666666666666656}}
+              :nodes {:FastDisk {:utilization 0.625
+                                 :residence-time 0.013333333333333332
+                                 :queue-length 1.6666666666666665}
+                      :SlowDisk {:utilization 0.6249999999999999
+                                 :residence-time 0.03999999999999998
+                                 :queue-length 1.6666666666666656}}}}
+
+  {:id :pdq-demo-vmware
+   :source {:pdq-file "pdq/interfaces/R/pdq/demo/vmware.R"
+            :pdq-demo "vmware"
+            :pdq-version "7.0.0"
+            :model "Share allocation performance model"}
+   :tolerance {:absolute 1.0e-6 :relative 1.0e-6}
+   :model-builder {:kind :vmware
+                   :vm-guests-hi 3
+                   :vm-guests-lo 5
+                   :shares-hi 5000
+                   :shares-lo 1000
+                   :cpu-time 288.0}
+   :expected {:classes {:gzipHi1 {:throughput 0.0008680555555555555
+                                  :response-time 1152.0
+                                  :queue-length 1.0}
+                        :gzipLo1 {:throughput 0.00017361111111111112
+                                  :response-time 5760.0
+                                  :queue-length 1.0}}
+              :nodes {:VMhi1 {:utilization 1.0
+                              :residence-time 1152.0
+                              :queue-length 1.0}
+                      :VMlo1 {:utilization 1.0
+                              :residence-time 5760.0
+                              :queue-length 1.0}}}}]}

@@ -1,0 +1,7 @@
+{:paths ["src" "examples"]
+ :aliases
+ {:test {:extra-paths ["test"]
+         :main-opts ["-m" "cljpdq.test-runner"]}
+  :acceptance {:extra-paths ["test"]
+               :main-opts ["-m" "cljpdq.acceptance-runner"
+                           "test/fixtures/pdq_catalog.edn"]}}}
