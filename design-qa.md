@@ -140,4 +140,48 @@ spacing, colors, icons, and copy remain consistent with the existing visual
 system; no new image assets were introduced. No actionable P0, P1, or P2
 findings remain after this iteration.
 
+## Phase-two parameter editing
+
+- Parameter editor: `C:\Users\Michael Nygard\.codex\visualizations\2026\07\19\019f7c08-55b7-7d83-9c57-90b25b6d69db\phase2-editor.png`
+- Changed-since-solve state: `C:\Users\Michael Nygard\.codex\visualizations\2026\07\19\019f7c08-55b7-7d83-9c57-90b25b6d69db\phase2-dirty.png`
+- Solved SLA state: `C:\Users\Michael Nygard\.codex\visualizations\2026\07\19\019f7c08-55b7-7d83-9c57-90b25b6d69db\phase2-sla-solved.png`
+
+### Iteration 4
+
+- [P1] Numeric model parameters could not be changed from the browser.
+  - Fix: added a focused drawer for server counts, workload intensity or
+    population, response-time SLA, visits, and service times. Identifiers,
+    workload types, demand membership, and topology remain read-only.
+- [P1] Results could be mistaken for current values after an edit.
+  - Fix: changed inputs produce an amber solver state, a persistent stale-data
+    banner, dashed workload results, `Run updated solve` copy, and an enabled
+    Reset action. A successful solve establishes the new clean snapshot.
+- [P1] The solver did not explain whether a workload met its response target.
+  - Fix: added optional per-workload response-time SLAs and green/red result
+    panels with actual and target values. The baseline sample intentionally has
+    one met and one missed SLA; the edited 25ms solve has two met SLAs.
+- [P2] A parameter surface could permanently reduce graph space.
+  - Fix: used an overlay drawer that closes completely off-canvas, preserving
+    the graph viewport and its existing pan, zoom, Fit, and orientation tools.
+- [P2] The translated closed drawer could contribute to horizontal capture
+  bounds.
+  - Fix: explicitly clipped document-level horizontal overflow.
+
+### Phase-two verification
+
+- Baseline: 1 SLA met, 1 SLA missed, and no dirty state.
+- Dirty edit: stale banner visible; status is `Parameters changed · solve
+  required`; both SLA panels report that a solve is awaited.
+- Reset: restores the last-solved 15ms SLA and clears dirty state.
+- Edited solve: cache-miss arrival rate 120/sec; response 18.601ms against a
+  25ms SLA; 2 SLA panels met and 0 missed.
+- Closed drawer: left edge 1462px in a 1440px viewport after its transition.
+- Mobile: 390px content equals the 390px viewport; drawer width is 390px.
+- Browser console and page errors: none.
+
+The full editor, changed state, solved workload region, and mobile dimensions
+were inspected. Typography, spacing, semantic colors, and service-card styling
+remain consistent with the existing workbench. No actionable P0, P1, or P2
+findings remain.
+
 final result: passed

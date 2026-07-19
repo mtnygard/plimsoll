@@ -6,6 +6,7 @@
  :classes [{:id :requests
             :type :open
             :arrival-rate 35.0
+            :response-time-sla 0.025
             :demands {:api-gateway 0.002
                       :application {:visits 2.0 :service-time 0.004}
                       :database {:visits 0.4 :service-time 0.012}

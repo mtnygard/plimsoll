@@ -84,6 +84,11 @@
                   (throw (ex-info "Class :type must be :open or :closed" {:class class})))
                 (when-not (map? (:demands class))
                   (throw (ex-info "Class :demands must be a map" {:class class})))
+                (when (and (some? (:response-time-sla class))
+                           (not (and (number? (:response-time-sla class))
+                                     (pos? (:response-time-sla class)))))
+                  (throw (ex-info "Class :response-time-sla must be positive"
+                                  {:class class})))
                 (case (:type class)
                   :open (do (require-field class :arrival-rate "Open class") class)
                   :closed (do (require-field class :customers "Closed class")
@@ -160,12 +165,102 @@
                :residenceTime (finite-number (:residence-time solved-node))
                :queueLength (finite-number (:queue-length solved-node))})})
 
+(defn- demand-parameters [resource-id entry]
+  {:resourceId (identifier resource-id)
+   :visits (double (if (map? entry) (:visits entry 1.0) 1.0))
+   :serviceTime (double (if (map? entry) (:service-time entry) entry))})
+
+(defn- parameters-view [model]
+  {:resources (mapv (fn [resource]
+                      {:id (identifier (:id resource))
+                       :servers (:servers resource)})
+                    (:resources model))
+   :classes (mapv (fn [class]
+                    (cond-> {:id (identifier (:id class))
+                             :type (identifier (:type class))
+                             :responseTimeSla (finite-number (:response-time-sla class))
+                             :demands (mapv (fn [resource]
+                                             (demand-parameters
+                                              (:id resource)
+                                              (get-in class [:demands (:id resource)])))
+                                           (filter #(contains? (:demands class) (:id %))
+                                                   (:resources model)))}
+                      (= :open (:type class))
+                      (assoc :arrivalRate (double (:arrival-rate class)))
+
+                      (= :closed (:type class))
+                      (assoc :customers (:customers class)
+                             :thinkTime (double (:think-time class 0.0)))))
+                  (:classes model))})
+
+(defn- numeric-parameter! [label value predicate]
+  (when-not (and (number? value) (Double/isFinite (double value)) (predicate value))
+    (throw (ex-info (str label " is invalid") {:parameter label :value value})))
+  value)
+
+(defn apply-parameters
+  "Apply editable numeric parameters while preserving model shape and identity."
+  [model parameters]
+  (when-not (map? parameters)
+    (throw (ex-info "Solve parameters must be an EDN map" {})))
+  (let [resource-inputs (into {} (map (juxt :id identity) (:resources parameters)))
+        class-inputs (into {} (map (juxt :id identity) (:classes parameters)))
+        resources
+        (mapv (fn [resource]
+                (if-let [input (get resource-inputs (identifier (:id resource)))]
+                  (let [servers (numeric-parameter! "servers" (:servers input)
+                                                    #(and (pos? %) (== (double %) (Math/floor (double %)))))]
+                    (assoc resource :servers (long servers)))
+                  resource))
+              (:resources model))
+        classes
+        (mapv
+         (fn [class]
+           (if-let [input (get class-inputs (identifier (:id class)))]
+             (let [updated
+                   (cond-> class
+                     (= :open (:type class))
+                     (assoc :arrival-rate
+                            (double (numeric-parameter! "arrival rate" (:arrivalRate input) #(>= % 0))))
+
+                     (= :closed (:type class))
+                     (assoc :customers
+                            (long (numeric-parameter! "customers" (:customers input)
+                                                      #(and (>= % 0) (== (double %) (Math/floor (double %))))))
+                            :think-time
+                            (double (numeric-parameter! "think time" (:thinkTime input) #(>= % 0)))))
+                   updated (if (some? (:responseTimeSla input))
+                             (assoc updated :response-time-sla
+                                    (double (numeric-parameter! "response time SLA"
+                                                                (:responseTimeSla input) pos?)))
+                             (dissoc updated :response-time-sla))
+                   demand-inputs (into {} (map (juxt :resourceId identity) (:demands input)))
+                   demands
+                   (into {}
+                         (for [[resource-id entry] (:demands updated)
+                               :let [demand-input (get demand-inputs (identifier resource-id))]]
+                           (if demand-input
+                             [resource-id
+                              {:visits (double (numeric-parameter! "visits" (:visits demand-input) #(>= % 0)))
+                               :service-time (double (numeric-parameter! "service time"
+                                                                        (:serviceTime demand-input) #(>= % 0)))}]
+                             [resource-id entry])))]
+               (assoc updated :demands demands))
+             class))
+         (:classes model))]
+    (assoc model :resources resources :classes classes)))
+
 (defn- class-view [class solved-class]
-  {:id (identifier (:id class))
-   :type (identifier (:type class))
-   :throughput (finite-number (:throughput solved-class))
-   :responseTime (finite-number (:response-time solved-class))
-   :queueLength (finite-number (:queue-length solved-class))})
+  (let [sla (finite-number (:response-time-sla class))
+        response (:response-time solved-class)]
+    {:id (identifier (:id class))
+     :type (identifier (:type class))
+     :throughput (finite-number (:throughput solved-class))
+     :responseTime (finite-number response)
+     :queueLength (finite-number (:queue-length solved-class))
+     :responseTimeSla sla
+     :slaMet (when (and solved-class sla (number? response))
+               (<= (double response) sla))}))
 
 (defn- graph-edges [model]
   (if (seq (:edges model))
@@ -212,7 +307,8 @@
                  (:resources model))
     :edges (graph-edges model)
     :classes (mapv #(class-view % (get-in solution [:classes (:id %)]))
-                   (:classes model))}))
+                   (:classes model))
+    :parameters (parameters-view model)}))
 
 (declare encode-json)
 
@@ -258,7 +354,12 @@
 (defn- asset-body [path]
   (some-> (get assets path) io/resource slurp))
 
-(defn- handler [model last-solution]
+(defn- request-edn [^HttpExchange exchange]
+  (let [body (slurp (.getRequestBody exchange) :encoding "UTF-8")]
+    (when-not (str/blank? body)
+      (edn/read-string body))))
+
+(defn- handler [current-model last-solution]
   (reify HttpHandler
     (handle [_ exchange]
       (let [path (.getPath (.getRequestURI exchange))
@@ -267,10 +368,15 @@
           (cond
             (and (= method "GET") (= path "/api/model"))
             (respond! exchange 200 "application/json; charset=utf-8"
-                      (encode-json (graph-data model @last-solution)))
+                      (encode-json (graph-data @current-model @last-solution)))
 
             (and (= method "POST") (= path "/api/solve"))
-            (let [solution (pdq/solve model)]
+            (let [parameters (request-edn exchange)
+                  model (if parameters
+                          (apply-parameters @current-model parameters)
+                          @current-model)
+                  solution (pdq/solve model)]
+              (reset! current-model model)
               (reset! last-solution solution)
               (respond! exchange 200 "application/json; charset=utf-8"
                         (encode-json (graph-data model solution))))
@@ -281,6 +387,9 @@
             :else
             (respond! exchange 404 "application/json; charset=utf-8"
                       (encode-json {:error "Not found"})))
+          (catch clojure.lang.ExceptionInfo error
+            (respond! exchange 400 "application/json; charset=utf-8"
+                      (encode-json {:error (.getMessage error)})))
           (catch Exception error
             (respond! exchange 500 "application/json; charset=utf-8"
                       (encode-json {:error (.getMessage error)}))))))))
@@ -290,9 +399,10 @@
   ([model] (start! model {}))
   ([model {:keys [host port] :or {host "127.0.0.1" port 8080}}]
    (let [server (HttpServer/create (InetSocketAddress. host (int port)) 0)
+         current-model (atom model)
          solution (atom nil)
          executor (Executors/newCachedThreadPool)]
-     (.createContext server "/" (handler model solution))
+     (.createContext server "/" (handler current-model solution))
      (.setExecutor server executor)
      (.start server)
      (let [actual-port (.getPort (.getAddress server))]

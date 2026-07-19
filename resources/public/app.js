@@ -10,7 +10,11 @@ const state = {
   viewport: { x: 0, y: 0, scale: 1 },
   autoFit: false,
   viewportInitialized: false,
-  pan: null
+  pan: null,
+  parameters: null,
+  solvedParameters: null,
+  dirty: false,
+  lastData: null
 };
 const $ = (selector) => document.querySelector(selector);
 const palette = ['#166a52', '#b77a29', '#526d89', '#8b5b91', '#b84d42'];
@@ -48,6 +52,47 @@ function duration(value) {
 
 function title(value) { return value.replaceAll('-', ' ').replaceAll('_', ' '); }
 
+function deepClone(value) { return JSON.parse(JSON.stringify(value)); }
+
+function encodeEdn(value) {
+  if (value === null || value === undefined) return 'nil';
+  if (typeof value === 'number' || typeof value === 'boolean') return String(value);
+  if (typeof value === 'string') return JSON.stringify(value);
+  if (Array.isArray(value)) return `[${value.map(encodeEdn).join(' ')}]`;
+  return `{${Object.entries(value).map(([key, item]) => `:${key} ${encodeEdn(item)}`).join(' ')}}`;
+}
+
+function inputValue(value) { return value === null || value === undefined ? '' : String(value); }
+
+function numberField(label, value, attributes) {
+  return `<label class="parameter-field"><span>${label}</span><input type="number" value="${inputValue(value)}" ${attributes}></label>`;
+}
+
+function renderParameterEditor() {
+  if (!state.parameters) return;
+  const resources = state.parameters.resources.map(resource => `<section class="parameter-group">
+    <h3>${title(resource.id)}</h3><p class="parameter-group-kind">Service station</p>
+    <div class="parameter-grid">${numberField('Servers', resource.servers, `min="1" step="1" required data-scope="resource" data-id="${resource.id}" data-field="servers"`)}</div>
+  </section>`).join('');
+  const classes = state.parameters.classes.map(workload => {
+    const workloadFields = workload.type === 'open'
+      ? numberField('Arrival rate / sec', workload.arrivalRate, `min="0" step="any" required data-scope="class" data-id="${workload.id}" data-field="arrivalRate"`)
+      : numberField('Customers', workload.customers, `min="0" step="1" required data-scope="class" data-id="${workload.id}" data-field="customers"`) +
+        numberField('Think time (sec)', workload.thinkTime, `min="0" step="any" required data-scope="class" data-id="${workload.id}" data-field="thinkTime"`);
+    const demands = workload.demands.map(demand => `<div class="demand-row">
+      <span class="demand-name" title="${title(demand.resourceId)}">${title(demand.resourceId)}</span>
+      ${numberField('Visits', demand.visits, `min="0" step="any" required data-scope="demand" data-class-id="${workload.id}" data-resource-id="${demand.resourceId}" data-field="visits"`)}
+      ${numberField('Service (sec)', demand.serviceTime, `min="0" step="any" required data-scope="demand" data-class-id="${workload.id}" data-resource-id="${demand.resourceId}" data-field="serviceTime"`)}
+    </div>`).join('');
+    return `<section class="parameter-group">
+      <h3>${title(workload.id)}</h3><p class="parameter-group-kind">${workload.type} workload</p>
+      <div class="parameter-grid">${workloadFields}${numberField('Response SLA (sec)', workload.responseTimeSla, `min="0.000001" step="any" placeholder="Optional" data-scope="class" data-id="${workload.id}" data-field="responseTimeSla"`)}</div>
+      <div class="demand-list"><div class="demand-list-title">Service demand</div>${demands}</div>
+    </section>`;
+  }).join('');
+  $('#parameter-fields').innerHTML = `<p class="parameter-group-kind">Station capacity</p>${resources}<p class="parameter-group-kind">Workloads and demand</p>${classes}`;
+}
+
 function renderNode(node) {
   const unavailable = node.saturated ? '∞' : '—';
   const metrics = node.metrics ? `
@@ -64,10 +109,18 @@ function renderNode(node) {
 }
 
 function renderClasses(classes) {
-  $('#class-cards').innerHTML = classes.map(item => `<article class="class-card">
+  $('#class-cards').innerHTML = classes.map(item => {
+    const parameterClass = state.parameters?.classes.find(workload => workload.id === item.id);
+    const sla = parameterClass ? parameterClass.responseTimeSla : item.responseTimeSla;
+    const slaClass = state.dirty ? '' : item.slaMet === true ? 'sla-met' : item.slaMet === false ? 'sla-missed' : '';
+    const slaLabel = sla == null ? 'No SLA set' : state.dirty ? 'SLA awaiting solve' : item.slaMet === true ? 'SLA met' : item.slaMet === false ? 'SLA missed' : 'SLA awaiting solve';
+    const slaDetail = sla == null ? 'Add one in parameters' : `${duration(item.responseTime)} / ${duration(sla)}`;
+    return `<article class="class-card ${slaClass}">
     <div class="class-title"><h3>${title(item.id)}</h3><span class="class-type">${item.type}</span></div>
     <div class="class-metrics"><div><span>Throughput</span><strong>${metric(item.throughput)}</strong></div><div><span>Response</span><strong>${duration(item.responseTime)}</strong></div><div><span>Queue</span><strong>${metric(item.queueLength)}</strong></div></div>
-  </article>`).join('');
+    <div class="sla-result"><strong>${slaLabel}</strong><span>${slaDetail}</span></div>
+  </article>`;
+  }).join('');
 }
 
 function buildRanks(nodes, edges) {
@@ -258,8 +311,40 @@ function scheduleLayout() {
   });
 }
 
+function setSolvedStatus() {
+  const model = state.lastData?.model;
+  if (!model?.method) setStatus('idle', 'Ready to run');
+  else setStatus(model.stable ? 'success' : 'error', model.stable ? 'Solved · stable' : 'Solved · unstable');
+}
+
+function syncParameterPreview() {
+  state.parameters?.resources.forEach(resource => {
+    const badge = document.querySelector(`[data-node-id="${CSS.escape(resource.id)}"] .server-badge`);
+    if (badge) badge.textContent = `${resource.servers}×`;
+  });
+}
+
+function updateDirtyState() {
+  state.dirty = JSON.stringify(state.parameters) !== JSON.stringify(state.solvedParameters);
+  document.body.classList.toggle('parameters-dirty', state.dirty);
+  $('#stale-banner').hidden = !state.dirty;
+  $('#reset-parameters').disabled = !state.dirty;
+  $('#parameter-state').textContent = state.dirty ? 'Changed since last solve' : 'Matches last solve';
+  $('#parameter-state').classList.toggle('dirty', state.dirty);
+  $('#solve-button').querySelector('span').textContent = state.dirty ? 'Run updated solve' : 'Run solve';
+  $('#solve-parameters').textContent = state.dirty ? 'Run updated solve' : 'Run solve';
+  if (state.dirty) setStatus('warning', 'Parameters changed · solve required');
+  else setSolvedStatus();
+  syncParameterPreview();
+  if (state.lastData) renderClasses(state.lastData.classes);
+}
+
 function render(data) {
+  state.lastData = data;
   state.graph = data;
+  state.parameters = deepClone(data.parameters);
+  state.solvedParameters = deepClone(data.parameters);
+  state.dirty = false;
   state.classColors = new Map(data.classes.map((item, index) => [item.id, palette[index % palette.length]]));
   $('#model-title').textContent = title(data.model.id);
   $('#station-count').textContent = data.nodes.length;
@@ -267,7 +352,9 @@ function render(data) {
   $('#method').textContent = data.model.method ? title(data.model.method) : '—';
   $('#nodes').innerHTML = data.nodes.map(renderNode).join('');
   $('#legend').innerHTML = data.classes.map(item => `<span class="legend-item"><i class="legend-line" style="background:${state.classColors.get(item.id)}"></i>${title(item.id)}</span>`).join('');
+  renderParameterEditor();
   renderClasses(data.classes);
+  updateDirtyState();
   scheduleLayout();
 }
 
@@ -286,19 +373,75 @@ async function loadModel() {
   } catch (error) { setStatus('error', error.message); }
 }
 
-$('#solve-button').addEventListener('click', async () => {
-  const button = $('#solve-button');
-  button.disabled = true;
+function openParameterPanel() {
+  $('#parameter-backdrop').hidden = false;
+  $('#parameter-panel').classList.add('open');
+  $('#parameter-panel').setAttribute('aria-hidden', 'false');
+  setTimeout(() => $('#parameter-panel input')?.focus(), 220);
+}
+
+function closeParameterPanel() {
+  $('#parameter-panel').classList.remove('open');
+  $('#parameter-panel').setAttribute('aria-hidden', 'true');
+  $('#parameter-backdrop').hidden = true;
+  $('#edit-parameters').focus();
+}
+
+$('#edit-parameters').addEventListener('click', openParameterPanel);
+$('#close-parameters').addEventListener('click', closeParameterPanel);
+$('#parameter-backdrop').addEventListener('click', closeParameterPanel);
+document.addEventListener('keydown', event => {
+  if (event.key === 'Escape' && $('#parameter-panel').classList.contains('open')) closeParameterPanel();
+});
+
+$('#parameter-fields').addEventListener('input', event => {
+  const input = event.target.closest('input[data-scope]');
+  if (!input || !state.parameters) return;
+  const value = input.value === '' ? null : input.valueAsNumber;
+  if (input.dataset.scope === 'resource') {
+    const resource = state.parameters.resources.find(item => item.id === input.dataset.id);
+    resource[input.dataset.field] = value;
+  } else if (input.dataset.scope === 'class') {
+    const workload = state.parameters.classes.find(item => item.id === input.dataset.id);
+    workload[input.dataset.field] = value;
+  } else {
+    const workload = state.parameters.classes.find(item => item.id === input.dataset.classId);
+    const demand = workload.demands.find(item => item.resourceId === input.dataset.resourceId);
+    demand[input.dataset.field] = value;
+  }
+  updateDirtyState();
+});
+
+$('#reset-parameters').addEventListener('click', () => {
+  state.parameters = deepClone(state.solvedParameters);
+  renderParameterEditor();
+  updateDirtyState();
+});
+
+async function solveModel() {
+  const form = $('#parameter-form');
+  if (state.parameters && !form.reportValidity()) {
+    openParameterPanel();
+    return;
+  }
+  const buttons = [$('#solve-button'), $('#solve-parameters')];
+  buttons.forEach(button => { button.disabled = true; });
   setStatus('running', 'Solving network…');
   try {
-    const response = await fetch('/api/solve', { method: 'POST' });
+    const response = await fetch('/api/solve', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/edn; charset=utf-8' },
+      body: state.parameters ? encodeEdn(state.parameters) : ''
+    });
     const data = await response.json();
     if (!response.ok) throw new Error(data.error || 'Solve failed');
     render(data);
-    setStatus(data.model.stable ? 'success' : 'error', data.model.stable ? 'Solved · stable' : 'Solved · unstable');
   } catch (error) { setStatus('error', error.message); }
-  finally { button.disabled = false; }
-});
+  finally { buttons.forEach(button => { button.disabled = false; }); }
+}
+
+$('#solve-button').addEventListener('click', solveModel);
+$('#solve-parameters').addEventListener('click', solveModel);
 
 $('#orientation').addEventListener('change', event => {
   state.orientation = event.target.value;

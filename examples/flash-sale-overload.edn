@@ -21,6 +21,7 @@
  [{:id :purchases
    :type :open
    :arrival-rate 250.0
+   :response-time-sla 0.100
    :demands
    {:ingress {:visits 1.0 :service-time 0.0008}
     :inventory {:visits 1.0 :service-time 0.0030}

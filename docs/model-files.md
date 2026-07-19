@@ -143,6 +143,32 @@ A closed class has a fixed circulating population:
 The solver calculates closed-class throughput from population, think time,
 service demand, and queueing contention.
 
+### Response-Time SLA
+
+Open and closed classes may declare an optional response-time objective in the
+same time unit as service and think times:
+
+```clojure
+:response-time-sla 0.100
+```
+
+The SLA does not alter the analytic solve. After solving, the GUI compares the
+class's end-to-end response time with this value and displays **SLA met** or
+**SLA missed**. The value must be positive.
+
+## Parameter Editing in the GUI
+
+The phase-two editor changes numeric parameters without changing model shape.
+It supports resource `:servers`; open-class `:arrival-rate`; closed-class
+`:customers` and `:think-time`; demand `:visits` and `:service-time`; and the
+optional `:response-time-sla` for either class type. IDs, resource kinds,
+workload types, topology edges, and demand membership remain read-only.
+
+Edits remain in the browser until **Run updated solve** is selected. During
+that interval, existing metrics are retained but explicitly marked as results
+from the previous solve. The Reset action restores the last solved parameter
+snapshot.
+
 ## Demand Entries
 
 Each key in `:demands` must name a resource. Its value can use either of two

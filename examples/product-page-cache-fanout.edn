@@ -50,6 +50,7 @@
  [{:id :cache-hits
    :type :open
    :arrival-rate 400.0
+   :response-time-sla 0.005
    :demands
    {:edge-cache {:visits 1.0
                  :service-time 0.0004}}}
@@ -57,6 +58,9 @@
   {:id :cache-misses
    :type :open
    :arrival-rate 100.0
+   ;; Intentionally tighter than the baseline result so the GUI demonstrates
+   ;; its SLA-missed state immediately after a solve.
+   :response-time-sla 0.015
    :demands
    {:edge-cache {:visits 1.0
                  :service-time 0.0004}

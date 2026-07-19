@@ -26,6 +26,12 @@ and choose **Fit** for a whole-network overview. The **Flow** selector switches
 between left-to-right and top-to-bottom layouts. With keyboard focus on the
 graph, arrow keys pan, `+`/`-` zoom, and `0` fits.
 
+Select **Edit parameters** to tune server counts, workload intensity or
+population, think time, visits, service time, and response-time SLA. Model
+shape and identifiers stay fixed. When an input differs from the last solved
+snapshot, the GUI marks all displayed results as out of date until the next
+solve. SLA results are shown per workload as met or missed.
+
 A minimal model file looks like this:
 
 ```clojure
@@ -34,6 +40,7 @@ A minimal model file looks like this:
  :classes [{:id :requests
             :type :open
             :arrival-rate 20.0
+            :response-time-sla 0.100
             :demands {:cpu 0.010}}]}
 ```
 

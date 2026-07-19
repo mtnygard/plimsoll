@@ -34,6 +34,27 @@
     (is (:saturated payment))
     (is (nil? (get-in payment [:metrics :queueLength])))))
 
+(deftest editable-parameters-preserve-shape-and-drive-sla-feedback
+  (let [model (pdq/model :editable
+                         [(pdq/resource :cpu)]
+                         [(assoc (pdq/open-class :web 2.0 {:cpu 0.1})
+                                 :response-time-sla 0.2)])
+        before (gui/graph-data model (pdq/solve model))
+        parameters (-> (:parameters before)
+                       (assoc-in [:resources 0 :servers] 2)
+                       (assoc-in [:classes 0 :arrivalRate] 9.0)
+                       (assoc-in [:classes 0 :responseTimeSla] 0.11)
+                       (assoc-in [:classes 0 :demands 0 :serviceTime] 0.1))
+        updated (gui/apply-parameters model parameters)
+        after (gui/graph-data updated (pdq/solve updated))]
+    (is (true? (get-in before [:classes 0 :slaMet])))
+    (is (= [:cpu] (mapv :id (:resources updated))))
+    (is (= [:web] (mapv :id (:classes updated))))
+    (is (= 2 (get-in updated [:resources 0 :servers])))
+    (is (= 9.0 (get-in updated [:classes 0 :arrival-rate])))
+    (is (= 0.11 (get-in updated [:classes 0 :response-time-sla])))
+    (is (false? (get-in after [:classes 0 :slaMet])))))
+
 (deftest documented-examples-cover-every-solver-method
   (doseq [[path expected-method expected-approximate]
           [["examples/checkout-platform.edn"
@@ -84,13 +105,21 @@
                         (.build))
         solve-request (-> (HttpRequest/newBuilder (URI/create (str url "/api/solve")))
                           (.POST (HttpRequest$BodyPublishers/noBody))
+                          (.build))
+        edit-request (-> (HttpRequest/newBuilder (URI/create (str url "/api/solve")))
+                         (.header "Content-Type" "application/edn")
+                         (.POST (HttpRequest$BodyPublishers/ofString
+                                 "{:resources [{:id \"cpu\" :servers 2}] :classes []}"))
                           (.build))]
     (try
       (let [model-response (.send client get-request (HttpResponse$BodyHandlers/ofString))
-            solve-response (.send client solve-request (HttpResponse$BodyHandlers/ofString))]
+            solve-response (.send client solve-request (HttpResponse$BodyHandlers/ofString))
+            edit-response (.send client edit-request (HttpResponse$BodyHandlers/ofString))]
         (is (= 200 (.statusCode model-response)))
         (is (re-find #"test-network" (.body model-response)))
         (is (= 200 (.statusCode solve-response)))
         (is (re-find #"closed-multiclass-mva" (.body solve-response)))
-        (is (re-find #"utilization" (.body solve-response))))
+        (is (re-find #"utilization" (.body solve-response)))
+        (is (= 200 (.statusCode edit-response)))
+        (is (re-find #"\"servers\":2" (.body edit-response))))
       (finally (stop)))))
