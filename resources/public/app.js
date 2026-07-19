@@ -26,6 +26,8 @@ const iconPaths = {
   network: '<circle cx="12" cy="12" r="3"/><circle cx="5" cy="5" r="2"/><circle cx="19" cy="5" r="2"/><circle cx="5" cy="19" r="2"/><circle cx="19" cy="19" r="2"/><path d="m7 7 3 3m4 0 3-3m-7 7-3 3m7-3 3 3"/>',
   delay: '<circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/>',
   cluster: '<rect x="3" y="4" width="7" height="7" rx="2"/><rect x="14" y="4" width="7" height="7" rx="2"/><rect x="8.5" y="14" width="7" height="7" rx="2"/><path d="M7 11v2h10v-2M12 13v1"/>',
+  open: '<path d="M3 12h13m-4-4 4 4-4 4"/><path d="M19 5v14"/>',
+  closed: '<circle cx="9" cy="8" r="3"/><circle cx="17" cy="9" r="2.5"/><path d="M3 20c.5-4 2.5-6 6-6s5.5 2 6 6m0-5c3 0 5 1.7 5.5 5"/>',
   service: '<path d="M12 2 4 6v12l8 4 8-4V6l-8-4Z"/><path d="m4 6 8 4 8-4m-8 4v12"/>'
 };
 
@@ -108,6 +110,25 @@ function renderNode(node) {
     ${metrics}</article>`;
 }
 
+function renderWorkload(workload) {
+  const parameters = state.parameters?.classes.find(item => item.id === workload.classId);
+  const color = state.classColors.get(workload.classId) || palette[0];
+  const sla = parameters ? parameters.responseTimeSla : workload.responseTimeSla;
+  const slaClass = state.dirty ? 'pending' : workload.slaMet === true ? 'met' : workload.slaMet === false ? 'missed' : '';
+  const slaLabel = sla == null ? 'No SLA' : state.dirty ? 'Awaiting solve' : workload.slaMet === true ? 'SLA met' : workload.slaMet === false ? 'SLA missed' : 'Not solved';
+  const slaDetail = sla == null ? '' : state.dirty ? duration(sla) : `${duration(workload.responseTime)} / ${duration(sla)}`;
+  const workloadFacts = workload.workloadType === 'open'
+    ? `<div><span>Arrival rate</span><strong class="workload-primary">${metric(parameters?.arrivalRate ?? workload.arrivalRate)} / sec</strong></div>
+       <div><span>Response</span><strong>${duration(workload.responseTime)}</strong></div>`
+    : `<div><span>Population</span><strong class="workload-primary">${parameters?.customers ?? workload.customers} users</strong></div>
+       <div><span>Think time</span><strong class="workload-secondary">${duration(parameters?.thinkTime ?? workload.thinkTime)}</strong></div>`;
+  return `<article class="node workload-node workload-${workload.workloadType} sla-${slaClass}" data-node-id="${workload.id}" data-class-id="${workload.classId}" style="--workload-color:${color}">
+    <div class="node-top"><div class="node-identity">${icon(workload.workloadType)}<div><h3>${title(workload.label)}</h3><div class="node-type">${workload.workloadType === 'open' ? 'Inbound arrivals' : 'Circulating population'}</div></div></div><span class="source-badge">Source</span></div>
+    <div class="workload-facts">${workloadFacts}</div>
+    <div class="workload-sla"><strong>${slaLabel}</strong><span>${slaDetail}</span></div>
+  </article>`;
+}
+
 function renderClasses(classes) {
   $('#class-cards').innerHTML = classes.map(item => {
     const parameterClass = state.parameters?.classes.find(workload => workload.id === item.id);
@@ -129,7 +150,7 @@ function buildRanks(nodes, edges) {
   const outgoing = new Map(ids.map(id => [id, []]));
   const indegree = new Map(ids.map(id => [id, 0]));
   edges.forEach(edge => {
-    if (!known.has(edge.source) || !known.has(edge.target) || edge.source === edge.target) return;
+    if (edge.closed || !known.has(edge.source) || !known.has(edge.target) || edge.source === edge.target) return;
     outgoing.get(edge.source).push(edge.target);
     indegree.set(edge.target, indegree.get(edge.target) + 1);
   });
@@ -322,6 +343,26 @@ function syncParameterPreview() {
     const badge = document.querySelector(`[data-node-id="${CSS.escape(resource.id)}"] .server-badge`);
     if (badge) badge.textContent = `${resource.servers}×`;
   });
+  state.lastData?.workloads.forEach(workload => {
+    const parameters = state.parameters?.classes.find(item => item.id === workload.classId);
+    const node = document.querySelector(`[data-node-id="${CSS.escape(workload.id)}"]`);
+    if (!node || !parameters) return;
+    const primary = node.querySelector('.workload-primary');
+    const secondary = node.querySelector('.workload-secondary');
+    if (primary) primary.textContent = workload.workloadType === 'open'
+      ? `${metric(parameters.arrivalRate)} / sec`
+      : `${parameters.customers} users`;
+    if (secondary) secondary.textContent = duration(parameters.thinkTime);
+    const sla = parameters.responseTimeSla;
+    const status = node.querySelector('.workload-sla');
+    node.classList.toggle('sla-met', !state.dirty && workload.slaMet === true);
+    node.classList.toggle('sla-missed', !state.dirty && workload.slaMet === false);
+    node.classList.toggle('sla-pending', state.dirty);
+    if (status) {
+      status.querySelector('strong').textContent = sla == null ? 'No SLA' : state.dirty ? 'Awaiting solve' : workload.slaMet === true ? 'SLA met' : workload.slaMet === false ? 'SLA missed' : 'Not solved';
+      status.querySelector('span').textContent = sla == null ? '' : state.dirty ? duration(sla) : `${duration(workload.responseTime)} / ${duration(sla)}`;
+    }
+  });
 }
 
 function updateDirtyState() {
@@ -341,16 +382,16 @@ function updateDirtyState() {
 
 function render(data) {
   state.lastData = data;
-  state.graph = data;
   state.parameters = deepClone(data.parameters);
   state.solvedParameters = deepClone(data.parameters);
   state.dirty = false;
   state.classColors = new Map(data.classes.map((item, index) => [item.id, palette[index % palette.length]]));
+  state.graph = {...data, nodes: [...data.workloads, ...data.nodes]};
   $('#model-title').textContent = title(data.model.id);
   $('#station-count').textContent = data.nodes.length;
   $('#class-count').textContent = data.classes.length;
   $('#method').textContent = data.model.method ? title(data.model.method) : '—';
-  $('#nodes').innerHTML = data.nodes.map(renderNode).join('');
+  $('#nodes').innerHTML = data.workloads.map(renderWorkload).join('') + data.nodes.map(renderNode).join('');
   $('#legend').innerHTML = data.classes.map(item => `<span class="legend-item"><i class="legend-line" style="background:${state.classColors.get(item.id)}"></i>${title(item.id)}</span>`).join('');
   renderParameterEditor();
   renderClasses(data.classes);

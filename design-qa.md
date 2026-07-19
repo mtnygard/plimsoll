@@ -184,4 +184,42 @@ were inspected. Typography, spacing, semantic colors, and service-card styling
 remain consistent with the existing workbench. No actionable P0, P1, or P2
 findings remain.
 
+## Workload source nodes
+
+- Hospital mixed-workload view: `C:\Users\Michael Nygard\.codex\visualizations\2026\07\19\019f7c08-55b7-7d83-9c57-90b25b6d69db\workload-sources-hospital.png`
+- Cache/fan-out regression view: `C:\Users\Michael Nygard\.codex\visualizations\2026\07\19\019f7c08-55b7-7d83-9c57-90b25b6d69db\workload-sources-fanout.png`
+
+### Iteration 5
+
+- [P1] Workload arrivals were absent from the topology, making the first
+  service station appear to create traffic.
+  - Fix: added class-colored source nodes and source-to-entry edges. Open nodes
+    show arrival rate and response; closed nodes show population and think
+    time. Solved SLA state is repeated compactly on the source.
+- [P1] Closed loops could place a source in the same rank as its entry station.
+  - Fix: inferred topology now marks only the actual return connection as a
+    back edge, and rank assignment excludes that edge.
+- [P2] Explicit display topology does not always identify a single workload
+  root.
+  - Fix: added optional class-level `:entry` metadata with validation. It is
+    display-only and remains outside the editable parameter surface.
+
+### Workload-source verification
+
+- Hospital: 2 workload sources, 3 stations, 6 visible edges, zero card
+  overlaps; both sources enter Records Application; exactly one return edge.
+- Open source: Lab Results shows 12 arrivals/sec and 29.656ms response.
+- Closed source: Clinicians shows 15 users and 45s think time.
+- Cache/fan-out: 2 workload sources, 6 stations, 7 visible edges, zero card
+  overlaps; SLA met/missed states remain visually distinct.
+- Mobile: 390px content equals the 390px viewport in both models; both source
+  nodes are present.
+- Browser console and page errors: none.
+
+The workload cards are visually distinct from service stations through their
+source badge, workload-specific icon, colored leading edge, and different
+metrics. Existing service-card density, left-to-right default, pan/zoom/Fit,
+and parameter editing remain intact. No actionable P0, P1, or P2 findings
+remain.
+
 final result: passed

@@ -10,6 +10,10 @@ You can use cljpdq in two ways:
 - Write a plain, data-only EDN model and inspect it in the browser GUI.
 - Build and solve models from Clojure code.
 
+LLM agents should start with the compact
+[Agent Quickstart](docs/agent-quickstart.md), then use the headless `:solve`
+command for structured validation and results.
+
 ## Quick Start: Solve an EDN Model
 
 Running from source requires a Java runtime and the Clojure CLI. From the
@@ -193,11 +197,34 @@ resource metrics:
 The complete returned-map schema is described in the
 [model-file guide](docs/model-files.md#understanding-results).
 
+## Headless and Agent Use
+
+Validate and solve without starting the browser server:
+
+```sh
+clojure -M:solve --model model.edn --format json --view summary
+```
+
+The command emits deterministic machine-readable JSON or EDN. It supports
+stdin, compact and full result views, starter templates, structured validation
+errors, sanity warnings, and acceptance predicates such as
+`--require-stable`, `--require-exact`, and
+`--max-utilization-per-server 0.85`.
+
+See the [Agent Quickstart](docs/agent-quickstart.md) for the concise execution
+contract and `resources/cljpdq/model-schema-v1.edn` for the versioned
+machine-readable model schema.
+
 ## GUI Topology
 
 Without explicit `:edges`, the GUI connects each class's participating
 resources in resource order. Closed workloads also connect their final resource
 back to their first.
+
+Each workload also appears as a source node before its first service station.
+Open sources show arrival rate; closed sources show population and think time.
+Use optional class metadata such as `:entry :api-gateway` when the displayed
+entry station cannot be inferred unambiguously. This affects only the drawing.
 
 Use `:edges` to show branches or a different layout. Explicit edges affect only
 the drawing; the class demand maps and visit counts remain the solver inputs.

@@ -1,8 +1,9 @@
 {:paths ["src" "examples" "resources"]
  :aliases
- {:test {:extra-paths ["test"]
+  {:test {:extra-paths ["test"]
          :main-opts ["-m" "cljpdq.test-runner"]}
   :gui {:main-opts ["-m" "cljpdq.gui"]}
+  :solve {:main-opts ["-m" "cljpdq.runner"]}
   :build {:deps {io.github.clojure/tools.build {:mvn/version "0.10.10"}}
           :ns-default build}
   :acceptance {:extra-paths ["test"]

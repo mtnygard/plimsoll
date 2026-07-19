@@ -80,6 +80,19 @@ h2 { margin: 0; font-family: Georgia, "Times New Roman", serif; font-size: 30px;
 .node-badges { flex: 0 0 auto; }
 .server-badge { padding: 4px 6px; border: 1px solid var(--line); border-radius: 6px; color: var(--muted); font-size: 9px; font-weight: 700; }
 .node-alert { margin: -4px 0 8px; padding: 4px 7px; color: #8f3129; background: #f6dfdc; border-radius: 5px; font-size: 8px; font-weight: 850; letter-spacing: .06em; text-align: center; text-transform: uppercase; }
+.workload-node { min-height: 164px; border-left: 4px solid var(--workload-color); }
+.workload-node .node-icon { color: var(--workload-color); background: color-mix(in srgb, var(--workload-color) 13%, white); }
+.source-badge { padding: 4px 6px; color: var(--workload-color); border: 1px solid color-mix(in srgb, var(--workload-color) 35%, var(--line)); border-radius: 99px; font-size: 8px; font-weight: 820; letter-spacing: .06em; text-transform: uppercase; }
+.workload-facts { display: grid; grid-template-columns: 1fr 1fr; gap: 7px; }
+.workload-facts > div { padding: 8px; background: #f3f3ee; border-radius: 8px; }
+.workload-facts span { display: block; margin-bottom: 4px; color: var(--muted); font-size: 8px; letter-spacing: .04em; text-transform: uppercase; }
+.workload-facts strong { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 11px; }
+.workload-sla { min-height: 27px; margin-top: 9px; padding: 6px 8px; display: flex; align-items: center; justify-content: space-between; gap: 8px; color: var(--muted); background: #f3f3ee; border-radius: 7px; font-size: 8px; }
+.workload-sla strong { font-size: 9px; }
+.workload-node.sla-met .workload-sla { color: var(--green); background: var(--green-soft); }
+.workload-node.sla-missed { border-color: var(--red); }
+.workload-node.sla-missed .workload-sla { color: #8f3129; background: #f6dfdc; }
+.workload-node.sla-pending .workload-sla { color: #765014; background: #fff3d9; }
 .metrics { display: grid; grid-template-columns: 1fr 1fr; gap: 7px; margin-top: auto; }
 .metric { min-height: 49px; padding: 8px; border-radius: 8px; background: #f3f3ee; }
 .metric span { display: block; margin-bottom: 4px; color: var(--muted); font-size: 8px; text-transform: uppercase; letter-spacing: .04em; }

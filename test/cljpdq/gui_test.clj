@@ -1,6 +1,7 @@
 (ns cljpdq.gui-test
   (:require [cljpdq.core :as pdq]
             [cljpdq.gui :as gui]
+            [clojure.string :as str]
             [clojure.test :refer [deftest is testing]])
   (:import [java.net URI]
            [java.net.http HttpClient HttpRequest HttpRequest$BodyPublishers
@@ -20,9 +21,26 @@
     (is (= 500.0 (get-in solution [:nodes :edge-cache :arrival-rate])))
     (is (= 600.0 (get-in solution [:nodes :recommendation-shards :arrival-rate])))
     (is (nil? (get-in solution [:nodes :web-api :classes :cache-hits])))
-    (is (= 5 (count (:edges graph))))
+    (is (= 2 (count (:workloads graph))))
+    (is (= 7 (count (:edges graph))))
     (is (= 4 (count (filter #(= "web-api" (:source %)) (:edges graph)))))
+    (is (= #{"edge-cache"}
+           (set (map :target (filter #(str/starts-with? (:id %) "workload-entry-")
+                                    (:edges graph))))))
     (is (:stable? solution))))
+
+(deftest hospital-workloads-have-distinct-sources-and-entry-stations
+  (let [model (gui/read-model "examples/hospital-records-system.edn")
+        graph (gui/graph-data model (pdq/solve model))
+        workloads (into {} (map (juxt :classId identity) (:workloads graph)))
+        source-edges (filter #(str/starts-with? (:id %) "workload-entry-")
+                             (:edges graph))]
+    (is (= "open" (get-in workloads ["lab-results" :workloadType])))
+    (is (= 12.0 (get-in workloads ["lab-results" :arrivalRate])))
+    (is (= "closed" (get-in workloads ["clinicians" :workloadType])))
+    (is (= 15 (get-in workloads ["clinicians" :customers])))
+    (is (= #{"records-application"} (set (map :target source-edges))))
+    (is (= 1 (count (filter :closed (:edges graph)))))))
 
 (deftest overload-example-saturates-payment-layer
   (let [model (gui/read-model "examples/flash-sale-overload.edn")
@@ -93,7 +111,8 @@
     (is (= (mapv :id (:nodes before)) (mapv :id (:nodes after))))
     (is (= (:edges before) (:edges after)))
     (is (= 3 (count (:nodes before))))
-    (is (= 3 (count (:edges before))))
+    (is (= 1 (count (:workloads before))))
+    (is (= 4 (count (:edges before))))
     (is (nil? (:metrics (first (:nodes before)))))
     (is (number? (get-in after [:nodes 0 :metrics :utilization])))))
 

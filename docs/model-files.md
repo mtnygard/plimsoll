@@ -18,7 +18,8 @@ This model sends 20 requests per second to one CPU. Each request requires
 10 milliseconds (`0.010` seconds) of CPU service:
 
 ```clojure
-{:id :minimal-web-service
+{:cljpdq/schema-version 1
+ :id :minimal-web-service
  :resources [{:id :cpu}]
  :classes [{:id :requests
             :type :open
@@ -30,6 +31,13 @@ Save the map as `model.edn`, start the GUI, and select **Run solve**:
 
 ```sh
 clojure -M:gui --model model.edn
+```
+
+For structured validation and machine-readable results without starting the
+GUI:
+
+```sh
+clojure -M:solve --model model.edn --format json --view summary
 ```
 
 Resource and class identifiers must match exactly. For example, the `:cpu`
@@ -56,6 +64,7 @@ factor of 1,000.
 
 | Key | Required | Value | Meaning |
 | --- | --- | --- | --- |
+| `:cljpdq/schema-version` | no | `1` | Version of the model-file contract. Recommended for generated models. |
 | `:id` | yes | identifier | Name of the model. Keywords are recommended. |
 | `:resources` | yes | vector or list of maps | Service resources in the network. At least one is required. |
 | `:classes` | yes | vector or list of maps | Open and/or closed workload classes. At least one is required. |
@@ -98,9 +107,13 @@ Every class has these keys:
 | `:id` | yes | unique identifier | Name of the workload class. |
 | `:type` | yes | `:open` or `:closed` | Whether work arrives externally or circulates with a fixed population. |
 | `:demands` | yes | map | Resource IDs mapped to demand entries. |
+| `:entry` | no | resource ID | First displayed station for this workload's source node. It must also appear in `:demands`. |
 
 Class IDs must be unique. A class participates only in resources named by its
-`:demands` map.
+`:demands` map. The GUI draws a distinct source node for every workload. When
+`:entry` is omitted, it uses the sole root of that workload's explicit display
+edges when one exists, otherwise the first participating resource in resource
+declaration order. `:entry` affects only the diagram, never the analytic solve.
 
 ### Open Classes
 

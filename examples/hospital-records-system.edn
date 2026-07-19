@@ -15,6 +15,7 @@
  :classes
  [{:id :lab-results
    :type :open
+   :entry :records-application
    :arrival-rate 12.0
    :demands
    {:records-application 0.010
@@ -22,6 +23,7 @@
 
   {:id :clinicians
    :type :closed
+   :entry :records-application
    :customers 15
    :think-time 45.0
    :demands

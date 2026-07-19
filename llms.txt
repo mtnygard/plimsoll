@@ -1,0 +1,21 @@
+# cljpdq
+
+> Queueing-network models in data-only EDN with headless JSON/EDN solving.
+
+## Start here
+
+- [Agent quickstart](docs/agent-quickstart.md): compact model, command, output,
+  evaluation order, predicates, and exit codes.
+- [Machine-readable model schema](resources/cljpdq/model-schema-v1.edn): versioned
+  fields, types, defaults, references, and solver constraints.
+
+## Deeper references
+
+- [Complete model-file guide](docs/model-files.md)
+- [Domain examples](examples/)
+- [Human-oriented README](README.md)
+
+Preferred agent command:
+
+clojure -M:solve --model MODEL.edn --format json --view summary
+

@@ -100,6 +100,13 @@
       (throw (ex-info "Resource ids must be unique" {:ids resource-ids})))
     (when-not (= (count class-ids) (count (distinct class-ids)))
       (throw (ex-info "Class ids must be unique" {:ids class-ids})))
+    (doseq [class classes
+            :when (contains? class :entry)]
+      (when-not (some #{(:entry class)} resource-ids)
+        (throw (ex-info "Class :entry must name a resource" {:class class})))
+      (when-not (contains? (:demands class) (:entry class))
+        (throw (ex-info "Class :entry must name a resource in its :demands"
+                        {:class class}))))
     (when (and (contains? value :edges) (not (sequential? (:edges value))))
       (throw (ex-info ":edges must be a vector or list" {})))
     (doseq [edge (:edges value)]
@@ -262,6 +269,57 @@
      :slaMet (when (and solved-class sla (number? response))
                (<= (double response) sla))}))
 
+(defn- workload-node-id [class]
+  (str "__workload__" (identifier (:id class))))
+
+(defn- participating-resource-ids [model class]
+  (->> (:resources model)
+       (keep #(when (contains? (:demands class) (:id %)) (:id %)))
+       vec))
+
+(defn- workload-entry [model class]
+  (or (:entry class)
+      (let [participating (participating-resource-ids model class)]
+        (if (seq (:edges model))
+          (let [participating? (set participating)
+                relevant (filter (fn [edge]
+                                   (and (participating? (:source edge))
+                                        (participating? (:target edge))
+                                        (or (nil? (or (:class-id edge) (:class edge)))
+                                            (= (:id class) (or (:class-id edge) (:class edge))))))
+                                 (:edges model))
+                targets (set (map :target relevant))
+                roots (remove targets participating)]
+            (if (= 1 (count roots)) (first roots) (first participating)))
+          (first participating)))))
+
+(defn- workload-view [model class solved-class]
+  (let [result (class-view class solved-class)]
+    (cond-> (assoc result
+                   :id (workload-node-id class)
+                   :classId (identifier (:id class))
+                   :label (identifier (:id class))
+                   :workloadType (identifier (:type class))
+                   :entry (some-> (workload-entry model class) identifier))
+      (= :open (:type class))
+      (assoc :arrivalRate (double (:arrival-rate class)))
+
+      (= :closed (:type class))
+      (assoc :customers (:customers class)
+             :thinkTime (double (:think-time class 0.0))))))
+
+(defn- workload-edges [model]
+  (->> (:classes model)
+       (keep (fn [class]
+               (when-let [entry (workload-entry model class)]
+                 {:id (str "workload-entry-" (identifier (:id class)))
+                  :source (workload-node-id class)
+                  :target (identifier entry)
+                  :classId (identifier (:id class))
+                  :label (if (= :open (:type class)) "arrivals" "population")
+                  :closed false})))
+       vec))
+
 (defn- graph-edges [model]
   (if (seq (:edges model))
     (mapv (fn [i edge]
@@ -281,17 +339,17 @@
                                      (keep #(when (contains? (:demands class) (:id %))
                                               (identifier (:id %))))
                                      vec)
-                    pairs (partition 2 1 station-ids)
-                    pairs (if (and (= :closed (:type class)) (> (count station-ids) 1))
-                            (concat pairs [[(peek station-ids) (first station-ids)]])
-                            pairs)]
+                    forward-pairs (map #(vector false %) (partition 2 1 station-ids))
+                    return-pair (when (and (= :closed (:type class)) (> (count station-ids) 1))
+                                  [[true [(peek station-ids) (first station-ids)]]])
+                    pairs (concat forward-pairs return-pair)]
                 (map-indexed
-                 (fn [i [source target]]
+                 (fn [i [closed [source target]]]
                    {:id (str (identifier (:id class)) "-" i)
                     :source source
                     :target target
                     :classId (identifier (:id class))
-                    :closed (= :closed (:type class))})
+                    :closed closed})
                  pairs))))
            vec))))
 
@@ -305,7 +363,9 @@
             :approximate (boolean (:approximate? solution))}
     :nodes (mapv #(node-view % (get-in solution [:nodes (:id %)]))
                  (:resources model))
-    :edges (graph-edges model)
+    :workloads (mapv #(workload-view model % (get-in solution [:classes (:id %)]))
+                     (:classes model))
+    :edges (into (workload-edges model) (graph-edges model))
     :classes (mapv #(class-view % (get-in solution [:classes (:id %)]))
                    (:classes model))
     :parameters (parameters-view model)}))

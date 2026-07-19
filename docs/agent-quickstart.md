@@ -1,0 +1,228 @@
+# cljpdq Agent Quickstart
+
+Use this guide when generating, solving, or evaluating a cljpdq model. It is
+the compact operational contract. For explanations and examples, see
+[`model-files.md`](model-files.md).
+
+## Fast Path
+
+1. Write one EDN map to `model.edn`.
+2. Validate and solve it:
+
+   ```sh
+   clojure -M:solve --model model.edn --format json --view summary
+   ```
+
+3. Read `valid`, `stable`, `approximate`, `bottleneck`, `warnings`, and
+   `checks` before interpreting class metrics.
+4. Revise the model or capacity, then rerun the same command.
+
+For a hard acceptance gate:
+
+```sh
+clojure -M:solve --model model.edn --format json --view summary --require-stable --require-exact --max-utilization-per-server 0.85
+```
+
+## Minimal Valid Model
+
+```clojure
+{:cljpdq/schema-version 1
+ :id :api-service
+ :resources [{:id :cpu}]
+ :classes [{:id :requests
+            :type :open
+            :arrival-rate 20.0
+            :demands {:cpu 0.010}}]}
+```
+
+With seconds as the time unit, this means 20 requests/second and 10
+milliseconds of CPU demand/request. All rates and times must use consistent
+units.
+
+## Model Contract
+
+Top level:
+
+| Key | Required | Value |
+| --- | --- | --- |
+| `:cljpdq/schema-version` | no | `1`; recommended for generated models |
+| `:id` | yes | unique model identifier, preferably a keyword |
+| `:resources` | yes | non-empty vector of resource maps |
+| `:classes` | yes | non-empty vector of workload maps |
+| `:edges` | no | GUI-only topology; never affects solving |
+
+Resource:
+
+| Key | Required | Default | Value |
+| --- | --- | --- | --- |
+| `:id` | yes | — | unique identifier |
+| `:servers` | no | `1` | positive integer |
+| `:kind` | no | `:queue` | `:queue`, `:delay`, or `:msc` |
+
+Class fields shared by open and closed workloads:
+
+| Key | Required | Value |
+| --- | --- | --- |
+| `:id` | yes | unique identifier |
+| `:type` | yes | `:open` or `:closed` |
+| `:demands` | yes | map from resource ID to demand entry |
+| `:entry` | no | GUI-only entry resource; must occur in `:demands` |
+| `:response-time-sla` | no | positive target in the model's time unit |
+
+Open class: add non-negative `:arrival-rate`.
+
+Closed class: add integer `:customers` and optional non-negative `:think-time`
+(default `0.0`).
+
+Demand entry, either:
+
+```clojure
+:cpu 0.008
+```
+
+or:
+
+```clojure
+:cpu {:visits 2.0 :service-time 0.004}
+```
+
+The second form means `demand = visits × service-time`. `:visits` defaults to
+`1.0`. Values must be non-negative. Every demand key must name a resource.
+
+## Solver Selection
+
+Do not put a method in the model. cljpdq selects it.
+
+| Shape | Method | Exact? |
+| --- | --- | --- |
+| open classes only | `open-queueing-network` | analytic open solver |
+| closed; only one-server queues/delays | `closed-multiclass-mva` | yes |
+| closed; ordinary queue with `:servers > 1` | `closed-multiclass-mva-approx` | no |
+| one closed class + one `:msc` resource | `closed-single-msc-fesc` | yes |
+| both open and closed classes | `mixed-open-closed-mva-approx` | no |
+
+Any other use of `:msc` is invalid.
+
+## Output Decision Order
+
+Evaluate a result in this order:
+
+1. `valid`: if false, fix every item in `errors`; do not evaluate metrics.
+2. Process exit code: `4` means the solve succeeded but a requested predicate
+   failed.
+3. `stable`: if false, queueing response and queue length may be unbounded.
+4. `approximate`: if true, state that results are estimates.
+5. `checks.passed`: if false, inspect `checks.failures`.
+6. `warnings`: inspect saturation, high utilization, unused resources, zero
+   throughput, SLA misses, and parallel-branch summation.
+7. `bottleneck.utilizationPerServer`: highest loaded resource.
+8. Class `throughput`, `responseTime`, and `queueLength`.
+
+The runner emits `high-utilization` at `0.8` or above per server and
+`saturated-resource` at `1.0` or above. Use
+`--max-utilization-per-server` when a different limit must be enforced.
+
+Token-efficient summary output:
+
+```json
+{
+  "schemaVersion": 1,
+  "valid": true,
+  "model": "api-service",
+  "method": "open-queueing-network",
+  "stable": true,
+  "approximate": false,
+  "bottleneck": {
+    "resource": "cpu",
+    "utilizationPerServer": 0.2
+  },
+  "classes": {
+    "requests": {
+      "throughput": 20.0,
+      "responseTime": 0.0125,
+      "queueLength": 0.25
+    }
+  },
+  "warnings": [],
+  "checks": {"passed": true, "failures": []}
+}
+```
+
+Use `--view full` to add per-resource and per-class-at-resource metrics.
+
+## Commands
+
+Validate without solving:
+
+```sh
+clojure -M:solve --model model.edn --validate --format json
+```
+
+Read the model from stdin:
+
+```sh
+clojure -M:solve --model - --format json --view summary
+```
+
+Emit EDN instead of JSON:
+
+```sh
+clojure -M:solve --model model.edn --format edn --view full
+```
+
+Generate a starting model:
+
+```sh
+clojure -M:solve --template open --format edn
+```
+
+Templates: `open`, `closed`, `mixed`, and `msc`.
+
+Evaluation predicates:
+
+```text
+--require-stable
+--require-exact
+--max-utilization-per-server NUMBER
+--max-response-time CLASS=NUMBER
+--min-throughput CLASS=NUMBER
+```
+
+Use a keyword name without the leading colon for `CLASS`, for example
+`requests=0.100`. Preserve the namespace for a namespaced ID, such as
+`api/requests=0.100` for `:api/requests`.
+
+Exit codes:
+
+| Code | Meaning |
+| --- | --- |
+| `0` | validation/solve completed and requested predicates passed |
+| `2` | model or command input is invalid |
+| `3` | solver failed or the model shape is unsupported |
+| `4` | solve completed but an evaluation predicate failed |
+
+An unstable solve exits `0` unless `--require-stable` is present.
+
+## Correction Loop
+
+When unstable or over the utilization limit:
+
+1. Find `bottleneck.resource` and saturated/high-utilization warnings.
+2. Verify arrival rates, time units, visits, and service times.
+3. If inputs are correct, increase that resource's `:servers`, reduce its
+   service demand, or reduce offered load.
+4. Rerun with the same predicates.
+
+When approximate but exactness is required:
+
+- A closed ordinary multiserver network cannot currently be made exact except
+  by changing the model shape.
+- The exact `:msc` method permits exactly one closed class and one resource.
+- Mixed open/closed solving is always approximate.
+
+## Canonical References
+
+- Machine-readable schema: [`../resources/cljpdq/model-schema-v1.edn`](../resources/cljpdq/model-schema-v1.edn)
+- Full model guide: [`model-files.md`](model-files.md)
+- Domain examples: [`../examples`](../examples)
+- Core solver behavior: [`../src/cljpdq/core.clj`](../src/cljpdq/core.clj)
