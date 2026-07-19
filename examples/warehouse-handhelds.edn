@@ -1,0 +1,31 @@
+;; Warehouse employees use handheld scanners throughout their shifts. Order
+;; pickers pause between scans, while inventory auditors submit work almost
+;; continuously. Both groups share the warehouse API and inventory database.
+;; Wi-Fi transmission is modeled as a delay because it does not have a queue.
+;;
+;; This fixed-user model uses exact closed multiclass MVA.
+{:id :warehouse-handhelds
+
+ :resources
+ [{:id :warehouse-api}
+  {:id :inventory-database}
+  {:id :wifi :kind :delay}]
+
+ :classes
+ [{:id :order-pickers
+   :type :closed
+   :customers 8
+   :think-time 5.0
+   :demands
+   {:warehouse-api 0.040
+    :inventory-database 0.080
+    :wifi 0.020}}
+
+  {:id :inventory-auditors
+   :type :closed
+   :customers 3
+   :think-time 0.0
+   :demands
+   {:warehouse-api {:visits 2.0 :service-time 0.030}
+    :inventory-database {:visits 1.0 :service-time 0.100}}}]}
+

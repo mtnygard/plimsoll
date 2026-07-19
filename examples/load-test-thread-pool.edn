@@ -1,0 +1,18 @@
+;; A load test keeps 30 virtual users circulating through an application thread
+;; pool. Twelve threads can process requests concurrently, and each virtual
+;; user waits 250 milliseconds before sending its next request.
+;;
+;; This is the exact PDQ MSC/FESC scope: one closed class and one MSC resource.
+{:id :load-test-thread-pool
+
+ :resources
+ [{:id :application-threads :kind :msc :servers 12}]
+
+ :classes
+ [{:id :virtual-users
+   :type :closed
+   :customers 30
+   :think-time 0.250
+   :demands
+   {:application-threads 0.080}}]}
+

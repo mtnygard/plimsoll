@@ -1,7 +1,10 @@
-{:paths ["src" "examples"]
+{:paths ["src" "examples" "resources"]
  :aliases
  {:test {:extra-paths ["test"]
          :main-opts ["-m" "cljpdq.test-runner"]}
+  :gui {:main-opts ["-m" "cljpdq.gui"]}
+  :build {:deps {io.github.clojure/tools.build {:mvn/version "0.10.10"}}
+          :ns-default build}
   :acceptance {:extra-paths ["test"]
                :main-opts ["-m" "cljpdq.acceptance-runner"
                            "test/fixtures/pdq_catalog.edn"]}}}

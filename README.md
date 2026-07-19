@@ -1,37 +1,93 @@
 # cljpdq
 
-`cljpdq` is a small Clojure queueing-network library inspired by Neil
-Gunther's PDQ, "Pretty Damn Quick." PDQ currently ships for R and C with
-legacy Perl, Python, Java, and PHP implementations, but no Clojure version.
+`cljpdq` is a small Clojure queueing-network library and browser workbench
+inspired by Neil Gunther's PDQ, "Pretty Damn Quick." Describe a performance
+model with ordinary data, solve it, and inspect estimated throughput, response
+time, queue length, and utilization.
 
-This project uses ordinary Clojure data structures to describe a performance
-model, then solves the model to estimate throughput, response time, queue
-length, and utilization.
+You can use cljpdq in two ways:
 
-## Current Scope
+- Write a plain, data-only EDN model and inspect it in the browser GUI.
+- Build and solve models from Clojure code.
 
-- Open queueing networks with one or more workload classes.
-- Closed, single-class and multiclass interactive models using Mean Value
-  Analysis.
-- Exact PDQ `MSC`/FESC support for single-class, single-node closed
-  multiserver models.
-- Mixed open/closed models with explicit approximation metadata.
-- Single-server, multi-server, and delay-center resources.
-- Simple closed-model asymptotic bounds.
-- PDQ-flavored aliases such as `init-model`, `create-node`, `create-open`, and
-  `create-closed`.
-- Pure PDQ-flavored builder helpers such as `add-resource`, `add-class`,
-  `create-multi-node`, `set-demand`, and `set-visits`.
-- PDQ-flavored result getters such as `get-thruput`, `get-response`,
-  `get-utilization`, `get-residence-time`, and `get-queue-length`.
-- Data-first API plus a compact text report.
+## Quick Start: Solve an EDN Model
 
-Closed single-server and delay-center models use product-form MVA. PDQ
-`MSC`/FESC models are exact for the PDQ 7 shape of one closed class and one
-multiserver node. General closed multiserver and mixed open/closed models are
-currently approximate and are marked with `:approximate? true` in solver output.
+Running from source requires a Java runtime and the Clojure CLI. From the
+project directory, start the GUI with a supplied model:
 
-## Example
+```sh
+clojure -M:gui --model examples/checkout-platform.edn
+```
+
+Open <http://127.0.0.1:8080> and select **Run solve**. The graph shows service
+resources and workload paths; the results show utilization, queue length, and
+residence time. Drag to pan, use the mouse wheel or toolbar buttons to zoom,
+and choose **Fit** for a whole-network overview. The **Flow** selector switches
+between left-to-right and top-to-bottom layouts. With keyboard focus on the
+graph, arrow keys pan, `+`/`-` zoom, and `0` fits.
+
+A minimal model file looks like this:
+
+```clojure
+{:id :minimal-web-service
+ :resources [{:id :cpu}]
+ :classes [{:id :requests
+            :type :open
+            :arrival-rate 20.0
+            :demands {:cpu 0.010}}]}
+```
+
+With seconds as the time unit, this describes 20 requests per second and 10
+milliseconds of CPU demand per request. Save it as `model.edn` and run:
+
+```sh
+clojure -M:gui --model model.edn
+```
+
+See **[Writing cljpdq Model Files](docs/model-files.md)** for the complete EDN
+structure, every supported key and default, units, demand notation, display
+edges, solver selection, result fields, and modeling limitations.
+
+## Choose an Example
+
+Each example is directly runnable by replacing the path in the quick-start
+command.
+
+| Example | Model shape | Solver result |
+| --- | --- | --- |
+| [`checkout-platform.edn`](examples/checkout-platform.edn) | Open network with queue, multiserver, and delay resources | `:open-queueing-network` |
+| [`product-page-cache-fanout.edn`](examples/product-page-cache-fanout.edn) | Open cache hit/miss classes, fan-out visits, explicit GUI edges | `:open-queueing-network` |
+| [`flash-sale-overload.edn`](examples/flash-sale-overload.edn) | Saturated open payment tier | Unstable `:open-queueing-network` |
+| [`warehouse-handhelds.edn`](examples/warehouse-handhelds.edn) | Order pickers and inventory auditors sharing warehouse systems | Exact `:closed-multiclass-mva` |
+| [`machine-repair-shop.edn`](examples/machine-repair-shop.edn) | Factory machines circulating through four repair technicians | `:closed-multiclass-mva-approx` |
+| [`load-test-thread-pool.edn`](examples/load-test-thread-pool.edn) | Virtual users exercising a fixed application thread pool | Exact `:closed-single-msc-fesc` |
+| [`hospital-records-system.edn`](examples/hospital-records-system.edn) | Incoming lab results and clinicians sharing patient-record systems | `:mixed-open-closed-mva-approx` |
+
+The method is selected automatically from the model shape. General closed
+multiserver and all mixed open/closed results are marked with
+`:approximate? true`. The model-file guide explains the assumptions and exact
+scope of every method.
+
+## Model Concepts
+
+A model contains:
+
+- **Resources**, such as CPUs, databases, worker pools, or non-queueing delay
+  centers. A resource can have one or multiple servers.
+- **Open workload classes**, whose arrival rate is specified externally.
+- **Closed workload classes**, which have a fixed circulating population and
+  optional think time.
+- **Demands**, which assign each class either a total service demand or a visit
+  count and service time at each participating resource.
+- Optional **edges**, which override the GUI drawing but never affect analytic
+  load or routing.
+
+Keep time units consistent. If `:arrival-rate` is requests per second, service
+demands, service times, and think times must be expressed in seconds.
+
+## Use cljpdq from Clojure
+
+Require the core namespace, construct a model, and solve it:
 
 ```clojure
 (require '[cljpdq.core :as pdq])
@@ -48,99 +104,185 @@ currently approximate and are marked with `:approximate? true` in solver output.
                      :disk {:visits 0.4 :service-time 0.012}
                      :network 0.002})]))
 
-(println (pdq/report (pdq/solve web-app)))
+(def solution (pdq/solve web-app))
+(println (pdq/report solution))
 ```
 
-## Model Shape
-
-Resources:
-
-```clojure
-(pdq/resource :cpu)
-(pdq/resource :workers {:servers 8})
-(pdq/resource :network {:kind :delay})
-(pdq/create-multiserver-closed 300 :threads)
-```
-
-Open workload classes:
-
-```clojure
-(pdq/open-class :web 100.0 {:cpu 0.003
-                            :disk {:visits 0.2 :service-time 0.010}})
-```
-
-Closed workload classes:
-
-```clojure
-(pdq/closed-class :users 50 3.0 {:cpu 0.020
-                                 :db 0.050})
-```
-
-Mixed workload models:
-
-```clojure
-(pdq/model
- :mixed
- [(pdq/resource :cpu)]
- [(pdq/open-class :api 20.0 {:cpu 0.004})
-  (pdq/closed-class :users 25 2.0 {:cpu 0.010})])
-```
-
-Bounds:
-
-```clojure
-(pdq/closed-bounds web-app)
-```
-
-PDQ-flavored pure builder style:
-
-```clojure
-(def m
-  (-> (pdq/init-model :mmm)
-      (pdq/add-resource (pdq/create-multi-node 3 :server))
-      (pdq/add-class (pdq/create-open :work 2.0 {}))
-      (pdq/set-demand :server :work 1.0)))
-
-(def s (pdq/solve m))
-
-(pdq/get-thruput s :work)
-(pdq/get-response s :work)
-(pdq/get-utilization s :server)
-```
-
-## Run Tests
-
-```sh
-clojure -M:test
-```
-
-Run the example:
+Run the complete source example:
 
 ```sh
 clojure -M -m web-app
 ```
 
-Run the PDQ numerical acceptance harness:
+### Construct resources and classes
+
+```clojure
+;; Resources
+(pdq/resource :cpu)                         ; one queueing server
+(pdq/resource :workers {:servers 8})        ; eight queueing servers
+(pdq/resource :network {:kind :delay})      ; no queueing delay
+(pdq/create-multiserver-closed 300 :threads) ; PDQ MSC/FESC center
+
+;; Open class: id, arrival rate, demands
+(pdq/open-class :web 100.0
+                {:cpu 0.003
+                 :disk {:visits 0.2 :service-time 0.010}})
+
+;; Closed class: id, customers, think time, demands
+(pdq/closed-class :users 50 3.0
+                  {:cpu 0.020
+                   :database 0.050})
+```
+
+A numeric demand is total service demand. The map form computes demand as
+`:visits × :service-time` and also preserves the visit rate needed by the open
+multiserver solver.
+
+### Use the PDQ-flavored builder API
+
+All builder operations return new immutable model values:
+
+```clojure
+(def model
+  (-> (pdq/init-model :worker-pool)
+      (pdq/add-resource (pdq/create-multi-node 3 :server))
+      (pdq/add-class (pdq/create-open :work 2.0 {}))
+      (pdq/set-demand :server :work 1.0)))
+
+(def solution (pdq/solve model))
+
+(pdq/get-thruput solution :work)
+(pdq/get-response solution :work)
+(pdq/get-utilization solution :server)
+(pdq/get-residence-time solution :server :work)
+(pdq/get-queue-length solution :server)
+```
+
+Aliases include `create-node`, `create-open`, `create-closed`,
+`get-throughput`, and `get-response-time`.
+
+### Calculate closed-model bounds
+
+`closed-bounds` returns simple terminal and bottleneck throughput bounds for
+every closed class:
+
+```clojure
+(pdq/closed-bounds model)
+```
+
+## Understand the Report
+
+`pdq/report` prints the selected method and stability followed by class and
+resource metrics:
+
+- `X` is throughput.
+- `R` is response time for a class and residence time for a resource.
+- `Q` is average queue length, including work in service.
+- `Util` is total busy-server demand. It can exceed `1.0` at a multiserver
+  resource.
+- `Util/Srv` is utilization divided by the server count. An open queue is
+  saturated at `1.0` or higher.
+
+The complete returned-map schema is described in the
+[model-file guide](docs/model-files.md#understanding-results).
+
+## GUI Topology
+
+Without explicit `:edges`, the GUI connects each class's participating
+resources in resource order. Closed workloads also connect their final resource
+back to their first.
+
+Use `:edges` to show branches or a different layout. Explicit edges affect only
+the drawing; the class demand maps and visit counts remain the solver inputs.
+For example, [`product-page-cache-fanout.edn`](examples/product-page-cache-fanout.edn)
+draws one cache-miss path branching to four downstream services.
+
+Parallel branches deserve special care: the current solver adds residence
+times, so its reported end-to-end response time is a conservative sum rather
+than the maximum latency of parallel calls.
+
+Applications can also serve an in-memory model:
+
+```clojure
+(require '[cljpdq.gui :as gui])
+
+(def running (gui/start! web-app {:port 8080}))
+;; Stop it later with ((:stop running)). Use port 0 for an available port.
+```
+
+## Run the Standalone GUI
+
+The self-contained JAR includes Clojure and the browser assets. It requires
+only a Java runtime after it has been built:
+
+```sh
+java -jar cljpdq-gui-standalone.jar --model /path/to/model.edn
+```
+
+A positional model path and alternate port also work:
+
+```sh
+java -jar cljpdq-gui-standalone.jar /path/to/model.edn --port 9090
+```
+
+Run with `--help` for all command-line options. The model path may be anywhere
+on the filesystem. EDN is read as data only; no Clojure code is evaluated.
+
+## Supported Models and Current Limits
+
+cljpdq currently supports:
+
+- Open single-class and multiclass queueing networks.
+- Exact closed single-class and multiclass product-form MVA for single-server
+  queues and delay centers.
+- Exact PDQ MSC/FESC solving for one closed class at one MSC resource.
+- Approximate general closed multiserver models.
+- Approximate mixed open/closed models.
+- Single-server, multiserver, and delay resources.
+- Service-demand and visits-plus-service-time notation.
+- Stability reporting and closed-model asymptotic bounds.
+
+It does not currently provide exact mixed or general closed multiserver
+solving, finite-buffer queues, priorities, blocking, or state-dependent
+routing. See [Writing cljpdq Model Files](docs/model-files.md#how-the-solver-is-selected)
+for the solver assumptions that apply to each supported shape.
+
+---
+
+## Project Development
+
+The remaining sections are for contributors working on cljpdq itself.
+
+### Run tests
+
+```sh
+clojure -M:test
+```
+
+### Build the standalone JAR
+
+```sh
+clojure -T:build uber
+```
+
+The build writes `target/cljpdq-gui-standalone.jar`.
+
+### Run numerical acceptance tests
 
 ```sh
 clojure -M:acceptance
 ```
 
 The acceptance fixture covers every public R demo family in the PDQ 7.0.0
-source distribution, using representative points for plotting/sweep demos.
+source distribution, using representative points for plotting and sweep demos.
+See [PDQ Catalog Acceptance Fixtures](docs/acceptance/pdq-catalog-fixtures.md)
+for the fixture schema and maintenance workflow.
 
-## References
+### PDQ parity and references
 
-- Neil Gunther's PDQ distribution page:
-  <https://www.perfdynamics.com/Tools/PDQcode.html>
+See [PDQ Parity Plan](docs/pdq-parity-plan.md) for the parity target and
+remaining implementation gaps.
+
+- [Neil Gunther's PDQ distribution page](https://www.perfdynamics.com/Tools/PDQcode.html)
 - PDQ is described there as version 7.0.0 with R and C implementations and
   legacy Perl, Python, Java, and PHP implementations.
-
-## PDQ Parity
-
-See [docs/pdq-parity-plan.md](docs/pdq-parity-plan.md) for the full parity
-target and the remaining gaps.
-
-See [docs/acceptance/pdq-catalog-fixtures.md](docs/acceptance/pdq-catalog-fixtures.md)
-for the fixture format used to compare `cljpdq` against public PDQ example
-outputs.

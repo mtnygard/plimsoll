@@ -1,0 +1,72 @@
+;; Product-page traffic at 500 requests/second.
+;;
+;; The edge cache has an 80% hit rate:
+;;   * 400 requests/second terminate at :edge-cache.
+;;   * 100 requests/second miss and continue to the application services.
+;;
+;; Each cache miss fans out once to catalog, pricing, and inventory, and makes
+;; six recommendation-shard calls. Fractional traffic is represented by
+;; separate hit/miss workload classes; fan-out is represented by :visits.
+;;
+;; Note: visits correctly contribute load to every queue. The current analytic
+;; solver adds residence times, so the reported end-to-end response time is a
+;; conservative sum rather than the maximum latency of parallel branches.
+{:id :product-page-cache-and-fanout
+
+ :resources
+ [{:id :edge-cache :servers 8}
+  {:id :web-api :servers 12}
+  {:id :catalog-service :servers 6}
+  {:id :pricing-service :servers 4}
+  {:id :inventory-service :servers 4}
+  {:id :recommendation-shards :servers 24}]
+
+ ;; Optional explicit topology controls the GUI shape. It does not affect the
+ ;; analytic solve; demands and visits below remain the source of queue load.
+ ;; Cache hits have no outgoing edge, while misses follow the 20% branch.
+ :edges
+ [{:source :edge-cache
+   :target :web-api
+   :class-id :cache-misses
+   :label "20% cache miss"}
+  {:source :web-api
+   :target :catalog-service
+   :class-id :cache-misses
+   :label "1 call"}
+  {:source :web-api
+   :target :pricing-service
+   :class-id :cache-misses
+   :label "1 call"}
+  {:source :web-api
+   :target :inventory-service
+   :class-id :cache-misses
+   :label "1 call"}
+  {:source :web-api
+   :target :recommendation-shards
+   :class-id :cache-misses
+   :label "6 calls"}]
+
+ :classes
+ [{:id :cache-hits
+   :type :open
+   :arrival-rate 400.0
+   :demands
+   {:edge-cache {:visits 1.0
+                 :service-time 0.0004}}}
+
+  {:id :cache-misses
+   :type :open
+   :arrival-rate 100.0
+   :demands
+   {:edge-cache {:visits 1.0
+                 :service-time 0.0004}
+    :web-api {:visits 1.0
+              :service-time 0.0015}
+    :catalog-service {:visits 1.0
+                      :service-time 0.0040}
+    :pricing-service {:visits 1.0
+                      :service-time 0.0025}
+    :inventory-service {:visits 1.0
+                        :service-time 0.0030}
+    :recommendation-shards {:visits 6.0
+                            :service-time 0.0012}}}]}

@@ -1,0 +1,78 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <meta name="description" content="Explore and solve cljpdq queueing networks.">
+    <title>cljpdq · Network Workbench</title>
+    <link rel="icon" href="data:image/svg+xml,<svg xmlns=%22http://www.w3.org/2000/svg%22 viewBox=%220 0 32 32%22><rect width=%2232%22 height=%2232%22 rx=%229%22 fill=%22%23166a52%22/><text x=%229%22 y=%2224%22 fill=%22white%22 font-size=%2223%22>q</text></svg>">
+    <link rel="stylesheet" href="/styles.css">
+  </head>
+  <body>
+    <header class="topbar">
+      <a class="brand" href="/" aria-label="cljpdq home">
+        <span class="brand-mark">q</span>
+        <span>cljpdq</span>
+      </a>
+      <span class="phase-pill">Phase 1 · Observe</span>
+    </header>
+
+    <main>
+      <section class="hero">
+        <div>
+          <p class="eyebrow">Queueing network workbench</p>
+          <h1 id="model-title">Loading model…</h1>
+          <p class="lede">See the shape of the system, run the analytic solver, and spot pressure at every service station.</p>
+        </div>
+        <button id="solve-button" class="solve-button" type="button">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m9 7 8 5-8 5V7Z"/></svg>
+          <span>Run solve</span>
+        </button>
+      </section>
+
+      <section class="status-strip" aria-live="polite">
+        <div class="status-primary">
+          <span id="status-dot" class="status-dot idle"></span>
+          <div><span class="status-label">Solver status</span><strong id="solver-status">Ready to run</strong></div>
+        </div>
+        <div><span class="status-label">Method</span><strong id="method">—</strong></div>
+        <div><span class="status-label">Stations</span><strong id="station-count">—</strong></div>
+        <div><span class="status-label">Workloads</span><strong id="class-count">—</strong></div>
+      </section>
+
+      <section class="canvas-section">
+        <div class="section-heading">
+          <div><p class="eyebrow">Topology</p><h2>Service flow</h2></div>
+          <div class="graph-heading-tools">
+            <div id="legend" class="legend" aria-label="Workload legend"></div>
+            <div class="graph-toolbar" aria-label="Graph view controls">
+              <label class="orientation-control">Flow
+                <select id="orientation" aria-label="Graph flow direction">
+                  <option value="horizontal">Left to right</option>
+                  <option value="vertical">Top to bottom</option>
+                </select>
+              </label>
+              <button id="zoom-out" type="button">Zoom out</button>
+              <span id="zoom-level" class="zoom-level" aria-live="polite">100%</span>
+              <button id="zoom-in" type="button">Zoom in</button>
+              <button id="fit-graph" class="fit-button" type="button">Fit</button>
+            </div>
+          </div>
+        </div>
+        <div id="graph" class="graph" tabindex="0" aria-label="Queueing network graph. Drag to pan, use the mouse wheel to zoom, and press zero to fit.">
+          <div id="scene" class="graph-scene">
+            <svg id="edges" class="edges" aria-hidden="true"></svg>
+            <div id="nodes" class="nodes"></div>
+          </div>
+        </div>
+      </section>
+
+      <section class="class-section">
+        <div class="section-heading"><div><p class="eyebrow">Workloads</p><h2>End-to-end results</h2></div></div>
+        <div id="class-cards" class="class-cards"></div>
+      </section>
+    </main>
+    <footer><span>Analytic queueing models, made visible.</span><span>cljpdq</span></footer>
+    <script src="/app.js"></script>
+  </body>
+</html>

@@ -1,0 +1,284 @@
+# Writing cljpdq Model Files
+
+A cljpdq model file is one EDN map describing service resources and workload
+classes. Model files contain data only; cljpdq does not evaluate Clojure code
+from them.
+
+If you are new to EDN, the notation used here is small:
+
+- `{...}` is a map of keys to values.
+- `[...]` is a vector.
+- Names beginning with `:`, such as `:cpu`, are keywords. Keywords are the
+  recommended identifiers for models, resources, and classes.
+- `;` starts a comment that continues to the end of the line.
+
+## A Minimal Model
+
+This model sends 20 requests per second to one CPU. Each request requires
+10 milliseconds (`0.010` seconds) of CPU service:
+
+```clojure
+{:id :minimal-web-service
+ :resources [{:id :cpu}]
+ :classes [{:id :requests
+            :type :open
+            :arrival-rate 20.0
+            :demands {:cpu 0.010}}]}
+```
+
+Save the map as `model.edn`, start the GUI, and select **Run solve**:
+
+```sh
+clojure -M:gui --model model.edn
+```
+
+Resource and class identifiers must match exactly. For example, the `:cpu`
+key under `:demands` refers to the resource whose `:id` is `:cpu`.
+
+## Units
+
+cljpdq does not impose a particular time unit, but all rates and times in a
+model must be consistent. Seconds are usually the easiest choice:
+
+- `:arrival-rate` is arrivals per unit of time, such as requests per second.
+- `:service-time`, numeric service demands, and `:think-time` use that same
+  unit, such as seconds.
+- Throughput is reported per unit of time and response/residence times are
+  reported in the chosen time unit.
+- `:visits`, `:customers`, `:servers`, utilization, and queue length are
+  dimensionless.
+
+If arrival rate is requests per second, express every time in seconds. Mixing
+requests per second with service times in milliseconds would inflate load by a
+factor of 1,000.
+
+## Top-Level Structure
+
+| Key | Required | Value | Meaning |
+| --- | --- | --- | --- |
+| `:id` | yes | identifier | Name of the model. Keywords are recommended. |
+| `:resources` | yes | vector or list of maps | Service resources in the network. At least one is required. |
+| `:classes` | yes | vector or list of maps | Open and/or closed workload classes. At least one is required. |
+| `:edges` | no | vector or list of maps | Explicit GUI topology. Edges never affect the analytic solve. |
+
+The resource order matters only when the GUI infers a drawing. The solver uses
+the demands in each workload class and does not route work by resource order or
+by `:edges`.
+
+## Resources
+
+```clojure
+{:id :application :servers 4 :kind :queue}
+```
+
+| Key | Required | Default | Value | Meaning |
+| --- | --- | --- | --- | --- |
+| `:id` | yes | — | unique identifier | Name used by class demand maps and display edges. |
+| `:servers` | no | `1` | positive integer | Number of parallel servers at this resource. |
+| `:kind` | no | `:queue` | `:queue`, `:delay`, or `:msc` | Resource behavior described below. |
+
+Resource kinds:
+
+- `:queue` is an ordinary queueing service center. It waits when all servers
+  are busy.
+- `:delay` is an infinite-server or delay center. It contributes service time
+  but no queueing delay. Its `:servers` value normally remains `1`.
+- `:msc` is the PDQ multiserver/FESC center. It is supported exactly only in a
+  model containing one closed class and one resource. Use ordinary `:queue`
+  resources with `:servers` greater than one for general multiserver models.
+
+Resource IDs must be unique.
+
+## Workload Classes
+
+Every class has these keys:
+
+| Key | Required | Value | Meaning |
+| --- | --- | --- | --- |
+| `:id` | yes | unique identifier | Name of the workload class. |
+| `:type` | yes | `:open` or `:closed` | Whether work arrives externally or circulates with a fixed population. |
+| `:demands` | yes | map | Resource IDs mapped to demand entries. |
+
+Class IDs must be unique. A class participates only in resources named by its
+`:demands` map.
+
+### Open Classes
+
+An open class has an externally specified arrival rate:
+
+```clojure
+{:id :api-requests
+ :type :open
+ :arrival-rate 35.0
+ :demands {:gateway 0.002
+           :application {:visits 2.0 :service-time 0.004}}}
+```
+
+| Key | Required | Value | Meaning |
+| --- | --- | --- | --- |
+| `:arrival-rate` | yes | non-negative number | Arrivals per unit of time. The solved class throughput equals this rate. |
+
+An open resource becomes saturated when total offered utilization per server
+is at least `1.0`. cljpdq then reports the model as unstable and its queueing
+time and queue length as infinite.
+
+### Closed Classes
+
+A closed class has a fixed circulating population:
+
+```clojure
+{:id :interactive-users
+ :type :closed
+ :customers 50
+ :think-time 3.0
+ :demands {:cpu 0.020
+           :database 0.050}}
+```
+
+| Key | Required | Default | Value | Meaning |
+| --- | --- | --- | --- | --- |
+| `:customers` | yes | — | non-negative integer | Fixed number of jobs or users in the class. |
+| `:think-time` | no | `0.0` | non-negative number | Average delay between receiving a response and submitting the next request. |
+
+The solver calculates closed-class throughput from population, think time,
+service demand, and queueing contention.
+
+## Demand Entries
+
+Each key in `:demands` must name a resource. Its value can use either of two
+equivalent forms.
+
+A number specifies total service demand per completed class transaction:
+
+```clojure
+:demands {:cpu 0.008}
+```
+
+A map separates visit count from service time per visit:
+
+```clojure
+:demands {:cpu {:visits 2.0
+                :service-time 0.004}}
+```
+
+Both examples have service demand `2 × 0.004 = 0.008` time units per
+transaction.
+
+| Demand-map key | Required | Default | Value | Meaning |
+| --- | --- | --- | --- | --- |
+| `:service-time` | yes | — | non-negative number | Average service time for one visit. |
+| `:visits` | no | `1.0` | non-negative number | Average visits per completed class transaction. Fractional values are allowed. |
+
+The numeric form is convenient when total demand is known. Use the map form
+when visit rate matters, particularly for open multiserver nodes and fan-out.
+Omit a resource from a class's demand map when that class does no work there.
+
+## Display Edges
+
+By default, the GUI connects each class's participating resources in resource
+order. A closed class also receives an edge from its last resource back to its
+first. Add top-level `:edges` when that inferred picture does not represent the
+system you want to show:
+
+```clojure
+:edges [{:id :gateway-to-app
+         :source :gateway
+         :target :application
+         :class-id :api-requests
+         :label "HTTP call"
+         :closed false}]
+```
+
+| Key | Required | Default | Meaning |
+| --- | --- | --- | --- |
+| `:source` | yes | — | ID of the source resource. |
+| `:target` | yes | — | ID of the target resource. |
+| `:id` | no | generated from position | Stable display identifier for the edge. |
+| `:class-id` | no | none | Workload class associated with the edge. `:class` is accepted as an alias. |
+| `:label` | no | none | Text displayed with the edge. |
+| `:closed` | no | `false` | Whether the GUI should present the edge as a closed-loop connection. |
+
+When a non-empty `:edges` collection is present, it replaces all inferred
+edges. Edge endpoints must name resources. Class metadata on an edge is for
+display only and does not add demand, route traffic, or change results.
+
+## How the Solver Is Selected
+
+There is no solver-method setting in a model file. `solve` chooses a method
+from the class types and resource configuration.
+
+| Model shape | Reported `:method` | Exactness and behavior |
+| --- | --- | --- |
+| Open classes only | `:open-queueing-network` | Single-server queues use M/M/1 behavior; multiserver queues use Erlang C with the visit-weighted average service time; delay centers do not queue. |
+| Closed classes, only single-server queues and delay centers | `:closed-multiclass-mva` | Exact product-form Mean Value Analysis (MVA), for one or multiple classes. |
+| Closed classes with an ordinary `:queue` having more than one server | `:closed-multiclass-mva-approx` | Multiserver MVA approximation. Result includes `:approximate? true`. |
+| Exactly one closed class and one `:msc` resource | `:closed-single-msc-fesc` | Exact PDQ MSC/FESC calculation. Result includes `:approximate? false`. |
+| Both open and closed classes | `:mixed-open-closed-mva-approx` | Open queues are solved first; their queue lengths become background contention for closed-class MVA. Result includes `:approximate? true`. |
+
+A closed model that uses `:msc` outside the exact one-class, one-resource shape
+is rejected. Use `:kind :queue` with `:servers` greater than one when the
+closed multiserver approximation is appropriate.
+
+The open solver assumes stationary arrival and service behavior consistent
+with M/M/1 or Erlang-C queueing models. Model classes that share a multiserver
+resource with very different service-time distributions cautiously because
+that node uses a pooled average service time.
+
+## Understanding Results
+
+`solve` returns a Clojure map. The GUI displays a subset of it, while `report`
+prints a compact table.
+
+Top-level result keys:
+
+| Key | Meaning |
+| --- | --- |
+| `:model` | Model ID. |
+| `:method` | Automatically selected solver method from the table above. |
+| `:stable?` | Whether the offered workload stays below queue capacity. Closed models are population-bounded. |
+| `:approximate?` | Present for closed and mixed solves; indicates an approximate method. |
+| `:classes` | Results keyed by class ID. |
+| `:nodes` | Results keyed by resource ID. |
+
+Important class metrics:
+
+- `:throughput` is completed class transactions per unit of time.
+- `:response-time` is total residence time across participating resources.
+- `:queue-length` is the class's total average population at resources.
+
+Important resource metrics:
+
+- `:residence-time` includes service and queueing time.
+- `:queue-length` is the average number in service and waiting.
+- `:utilization` is total busy-server demand. At a multiserver resource, `2.5`
+  means an average of 2.5 servers are busy; it is not 250% per server.
+- `:utilization-per-server` divides total utilization by `:servers`. Values at
+  or above `1.0` indicate saturation for an open queue.
+- `:classes` contains the per-class contribution at that resource.
+
+The text report abbreviates throughput, response time, and queue length as
+`X`, `R`, and `Q`.
+
+## Modeling Limits to Keep in Mind
+
+- `:edges` are a diagram, not a routing network. Demand and visits determine
+  analytic load.
+- Residence times from all participating resources are added. If calls happen
+  in parallel, the reported end-to-end response time is therefore a
+  conservative sum rather than the maximum branch latency.
+- General closed multiserver and all mixed open/closed results are
+  approximations.
+- The current solver models load-independent service demands. It does not
+  model finite buffers, priorities, blocking, or state-dependent routing.
+
+## Complete Examples
+
+| Example | What it demonstrates | Solver method |
+| --- | --- | --- |
+| [`checkout-platform.edn`](../examples/checkout-platform.edn) | Basic open network, multiserver queue, delay center, both demand forms | `:open-queueing-network` |
+| [`product-page-cache-fanout.edn`](../examples/product-page-cache-fanout.edn) | Multiple open classes, visit counts, explicit display topology | `:open-queueing-network` |
+| [`flash-sale-overload.edn`](../examples/flash-sale-overload.edn) | Saturation and unstable open results | `:open-queueing-network` |
+| [`warehouse-handhelds.edn`](../examples/warehouse-handhelds.edn) | Order pickers and inventory auditors sharing warehouse systems | `:closed-multiclass-mva` |
+| [`machine-repair-shop.edn`](../examples/machine-repair-shop.edn) | Factory machines circulating through a repair shop | `:closed-multiclass-mva-approx` |
+| [`load-test-thread-pool.edn`](../examples/load-test-thread-pool.edn) | Virtual users exercising an application thread pool | `:closed-single-msc-fesc` |
+| [`hospital-records-system.edn`](../examples/hospital-records-system.edn) | Automated messages and clinicians sharing patient-record systems | `:mixed-open-closed-mva-approx` |

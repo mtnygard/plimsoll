@@ -1,0 +1,30 @@
+;; Automated lab-result messages arrive from external systems while a fixed
+;; group of clinicians use the same patient-record application. Both workloads
+;; contend for the application and database. The outside insurance lookup is a
+;; delay center because its internal queue is not part of this model.
+;;
+;; A model containing both open and closed workloads uses the mixed
+;; open/closed approximation.
+{:id :hospital-records-system
+
+ :resources
+ [{:id :records-application}
+  {:id :patient-database}
+  {:id :insurance-service :kind :delay}]
+
+ :classes
+ [{:id :lab-results
+   :type :open
+   :arrival-rate 12.0
+   :demands
+   {:records-application 0.010
+    :patient-database 0.015}}
+
+  {:id :clinicians
+   :type :closed
+   :customers 15
+   :think-time 45.0
+   :demands
+   {:records-application 0.020
+    :patient-database 0.030
+    :insurance-service 0.100}}]}

@@ -1,0 +1,20 @@
+;; Twenty factory machines alternate between operating and visiting a repair
+;; shop. Four technicians can perform repairs in parallel, while one test bench
+;; verifies a machine before it returns to service. Times are minutes.
+;;
+;; General closed multiserver models use the MVA approximation.
+{:id :machine-repair-shop
+
+ :resources
+ [{:id :repair-technicians :servers 4}
+  {:id :test-bench}]
+
+ :classes
+ [{:id :factory-machines
+   :type :closed
+   :customers 20
+   :think-time 90.0
+   :demands
+   {:repair-technicians 12.0
+    :test-bench 5.0}}]}
+

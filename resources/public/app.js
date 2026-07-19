@@ -1,0 +1,367 @@
+const state = {
+  graph: null,
+  ranks: [],
+  classColors: new Map(),
+  layoutFrame: null,
+  orientation: 'horizontal',
+  positions: new Map(),
+  sceneWidth: 1,
+  sceneHeight: 1,
+  viewport: { x: 0, y: 0, scale: 1 },
+  autoFit: false,
+  viewportInitialized: false,
+  pan: null
+};
+const $ = (selector) => document.querySelector(selector);
+const palette = ['#166a52', '#b77a29', '#526d89', '#8b5b91', '#b84d42'];
+
+const iconPaths = {
+  cpu: '<rect x="3" y="3" width="18" height="18" rx="3"/><rect x="8" y="8" width="8" height="8" rx="1"/><path d="M9 1v2m6-2v2M9 21v2m6-2v2M1 9h2m-2 6h2m18-6h2m-2 6h2"/>',
+  database: '<ellipse cx="12" cy="5" rx="8" ry="3"/><path d="M4 5v7c0 1.7 3.6 3 8 3s8-1.3 8-3V5M4 12v7c0 1.7 3.6 3 8 3s8-1.3 8-3v-7"/>',
+  storage: '<path d="M3 7h18l-2-4H5L3 7Zm0 0v12a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2V7M9 12h6"/>',
+  network: '<circle cx="12" cy="12" r="3"/><circle cx="5" cy="5" r="2"/><circle cx="19" cy="5" r="2"/><circle cx="5" cy="19" r="2"/><circle cx="19" cy="19" r="2"/><path d="m7 7 3 3m4 0 3-3m-7 7-3 3m7-3 3 3"/>',
+  delay: '<circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/>',
+  cluster: '<rect x="3" y="4" width="7" height="7" rx="2"/><rect x="14" y="4" width="7" height="7" rx="2"/><rect x="8.5" y="14" width="7" height="7" rx="2"/><path d="M7 11v2h10v-2M12 13v1"/>',
+  service: '<path d="M12 2 4 6v12l8 4 8-4V6l-8-4Z"/><path d="m4 6 8 4 8-4m-8 4v12"/>'
+};
+
+function icon(type) {
+  return `<span class="node-icon"><svg viewBox="0 0 24 24" aria-hidden="true">${iconPaths[type] || iconPaths.service}</svg></span>`;
+}
+
+function metric(value, digits = 3) {
+  if (value === null || value === undefined) return '—';
+  if (Math.abs(value) >= 1000 || (Math.abs(value) > 0 && Math.abs(value) < .001)) return value.toExponential(2);
+  return value.toFixed(digits).replace(/\.0+$|(?<=\.[0-9]*?)0+$/g, '');
+}
+
+function utilization(value, servers) {
+  if (value === null || value === undefined) return '—';
+  return `${metric((value / Math.max(servers, 1)) * 100, 1)}%`;
+}
+
+function duration(value) {
+  if (value === null || value === undefined) return '—';
+  if (value < 1) return `${metric(value * 1000)} ms`;
+  return `${metric(value)} s`;
+}
+
+function title(value) { return value.replaceAll('-', ' ').replaceAll('_', ' '); }
+
+function renderNode(node) {
+  const unavailable = node.saturated ? '∞' : '—';
+  const metrics = node.metrics ? `
+    <div class="metrics">
+      <div class="metric"><span>Utilization</span><strong>${utilization(node.metrics.utilization, node.servers)}</strong></div>
+      <div class="metric"><span>Queue length</span><strong>${node.metrics.queueLength == null ? unavailable : metric(node.metrics.queueLength)}</strong></div>
+      <div class="metric"><span>Residence</span><strong>${node.metrics.residenceTime == null ? unavailable : duration(node.metrics.residenceTime)}</strong></div>
+      <div class="metric"><span>Per server</span><strong>${utilization(node.metrics.utilizationPerServer, 1)}</strong></div>
+    </div>` : '<p class="empty-metrics">Run the solver to populate<br>station metrics.</p>';
+  return `<article class="node ${node.saturated ? 'saturated' : ''}" data-node-id="${node.id}">
+    <div class="node-top"><div class="node-identity">${icon(node.serviceType)}<div><h3>${title(node.label)}</h3><div class="node-type">${node.serviceType} · ${node.kind}</div></div></div><div class="node-badges"><span class="server-badge">${node.servers}×</span></div></div>
+    ${node.saturated ? '<div class="node-alert">Over capacity</div>' : ''}
+    ${metrics}</article>`;
+}
+
+function renderClasses(classes) {
+  $('#class-cards').innerHTML = classes.map(item => `<article class="class-card">
+    <div class="class-title"><h3>${title(item.id)}</h3><span class="class-type">${item.type}</span></div>
+    <div class="class-metrics"><div><span>Throughput</span><strong>${metric(item.throughput)}</strong></div><div><span>Response</span><strong>${duration(item.responseTime)}</strong></div><div><span>Queue</span><strong>${metric(item.queueLength)}</strong></div></div>
+  </article>`).join('');
+}
+
+function buildRanks(nodes, edges) {
+  const ids = nodes.map(node => node.id);
+  const known = new Set(ids);
+  const outgoing = new Map(ids.map(id => [id, []]));
+  const indegree = new Map(ids.map(id => [id, 0]));
+  edges.forEach(edge => {
+    if (!known.has(edge.source) || !known.has(edge.target) || edge.source === edge.target) return;
+    outgoing.get(edge.source).push(edge.target);
+    indegree.set(edge.target, indegree.get(edge.target) + 1);
+  });
+  const queue = ids.filter(id => indegree.get(id) === 0);
+  const rank = new Map(ids.map(id => [id, 0]));
+  const processed = [];
+  while (queue.length) {
+    const id = queue.shift();
+    processed.push(id);
+    outgoing.get(id).forEach(target => {
+      rank.set(target, Math.max(rank.get(target), rank.get(id) + 1));
+      indegree.set(target, indegree.get(target) - 1);
+      if (indegree.get(target) === 0) queue.push(target);
+    });
+  }
+  if (processed.length !== ids.length) {
+    ids.filter(id => !processed.includes(id)).forEach((id, index) => rank.set(id, index));
+  }
+  const values = [...new Set(ids.map(id => rank.get(id)))].sort((a, b) => a - b);
+  return values.map(value => ids.filter(id => rank.get(id) === value));
+}
+
+function layoutNodes() {
+  if (!state.graph) return;
+  const cards = [...document.querySelectorAll('.node')];
+  state.ranks = buildRanks(state.graph.nodes, state.graph.edges);
+  const rankCount = Math.max(state.ranks.length, 1);
+  const pad = 48;
+  const nodeWidth = 230;
+  const crossGap = 24;
+  const rankGap = 118;
+  cards.forEach(card => { card.style.width = `${nodeWidth}px`; });
+  const nodeHeight = Math.max(196, ...cards.map(card => card.offsetHeight));
+  const maxAcross = Math.max(1, ...state.ranks.map(group => group.length));
+  if (state.orientation === 'horizontal') {
+    state.sceneWidth = (pad * 2) + (rankCount * nodeWidth) + ((rankCount - 1) * rankGap);
+    state.sceneHeight = (pad * 2) + (maxAcross * nodeHeight) + ((maxAcross - 1) * crossGap);
+  } else {
+    state.sceneWidth = (pad * 2) + (maxAcross * nodeWidth) + ((maxAcross - 1) * crossGap);
+    state.sceneHeight = (pad * 2) + (rankCount * nodeHeight) + ((rankCount - 1) * rankGap);
+  }
+  const scene = $('#scene');
+  scene.style.width = `${state.sceneWidth}px`;
+  scene.style.height = `${state.sceneHeight}px`;
+  state.positions = new Map();
+  state.ranks.forEach((group, rank) => {
+    const crossSize = (group.length * (state.orientation === 'horizontal' ? nodeHeight : nodeWidth)) + ((group.length - 1) * crossGap);
+    const crossLimit = state.orientation === 'horizontal' ? state.sceneHeight : state.sceneWidth;
+    const crossStart = (crossLimit - crossSize) / 2;
+    group.forEach((id, index) => {
+      const card = document.querySelector(`[data-node-id="${CSS.escape(id)}"]`);
+      const x = state.orientation === 'horizontal'
+        ? pad + (rank * (nodeWidth + rankGap))
+        : crossStart + (index * (nodeWidth + crossGap));
+      const y = state.orientation === 'horizontal'
+        ? crossStart + (index * (nodeHeight + crossGap))
+        : pad + (rank * (nodeHeight + rankGap));
+      card.style.transform = `translate(${x}px, ${y}px)`;
+      state.positions.set(id, { x, y, width: nodeWidth, height: card.offsetHeight });
+    });
+  });
+}
+
+function edgeColor(edge) {
+  return state.classColors.get(edge.classId) || palette[0];
+}
+
+function drawEdges() {
+  if (!state.graph) return;
+  const svg = $('#edges');
+  svg.setAttribute('viewBox', `0 0 ${state.sceneWidth} ${state.sceneHeight}`);
+  const definitions = [...state.classColors.entries()].map(([classId, color], index) => `<marker id="arrow-${index}" markerWidth="7" markerHeight="7" refX="5.5" refY="3.5" orient="auto"><path d="M0,0 L7,3.5 L0,7 Z" fill="${color}" opacity=".8"/></marker>`).join('');
+  svg.innerHTML = `<defs>${definitions}<marker id="arrow-default" markerWidth="7" markerHeight="7" refX="5.5" refY="3.5" orient="auto"><path d="M0,0 L7,3.5 L0,7 Z" fill="${palette[0]}" opacity=".8"/></marker></defs>` + state.graph.edges.map(edge => {
+    const source = state.positions.get(edge.source);
+    const target = state.positions.get(edge.target);
+    if (!source || !target) return '';
+    const forward = state.orientation === 'horizontal'
+      ? target.x >= source.x + source.width - 4
+      : target.y >= source.y + source.height - 4;
+    let path, labelX, labelY;
+    if (forward && state.orientation === 'horizontal') {
+      const sx = source.x + source.width;
+      const sy = source.y + source.height / 2;
+      const tx = target.x;
+      const ty = target.y + target.height / 2;
+      const bend = Math.max(42, (tx - sx) * .5);
+      path = `M ${sx} ${sy} C ${sx + bend} ${sy}, ${tx - bend} ${ty}, ${tx} ${ty}`;
+      labelX = (sx + tx) / 2; labelY = ((sy + ty) / 2) - 8;
+    } else if (forward) {
+      const sx = source.x + source.width / 2;
+      const sy = source.y + source.height;
+      const tx = target.x + target.width / 2;
+      const ty = target.y;
+      const bend = Math.max(42, (ty - sy) * .5);
+      path = `M ${sx} ${sy} C ${sx} ${sy + bend}, ${tx} ${ty - bend}, ${tx} ${ty}`;
+      labelX = ((sx + tx) / 2) + 10; labelY = (sy + ty) / 2;
+    } else if (state.orientation === 'horizontal') {
+      const sx = source.x + source.width / 2;
+      const sy = source.y + source.height;
+      const tx = target.x + target.width / 2;
+      const ty = target.y + target.height;
+      const gutter = state.sceneHeight - 18;
+      path = `M ${sx} ${sy} C ${sx} ${gutter}, ${tx} ${gutter}, ${tx} ${ty}`;
+      labelX = (sx + tx) / 2; labelY = gutter - 8;
+    } else {
+      const sx = source.x + source.width;
+      const sy = source.y + source.height / 2;
+      const tx = target.x + target.width;
+      const ty = target.y + target.height / 2;
+      const gutter = state.sceneWidth - 18;
+      path = `M ${sx} ${sy} C ${gutter} ${sy}, ${gutter} ${ty}, ${tx} ${ty}`;
+      labelX = gutter - 8; labelY = (sy + ty) / 2;
+    }
+    const color = edgeColor(edge);
+    const markerIndex = [...state.classColors.keys()].indexOf(edge.classId);
+    const marker = markerIndex >= 0 ? `arrow-${markerIndex}` : 'arrow-default';
+    const description = [edge.classId, `${edge.source} to ${edge.target}`, edge.label].filter(Boolean).join(' · ');
+    const label = edge.label ? `<text class="edge-label" x="${labelX}" y="${labelY}">${edge.label}</text>` : '';
+    return `<path class="edge-path" style="stroke:${color}" d="${path}" marker-end="url(#${marker})"><title>${description}</title></path>${label}`;
+  }).join('');
+}
+
+function applyViewport() {
+  $('#scene').style.transform = `translate(${state.viewport.x}px, ${state.viewport.y}px) scale(${state.viewport.scale})`;
+  $('#zoom-level').textContent = `${Math.round(state.viewport.scale * 100)}%`;
+}
+
+function fitGraph() {
+  const graph = $('#graph');
+  const inset = 28;
+  const scale = Math.min(
+    (graph.clientWidth - inset * 2) / state.sceneWidth,
+    (graph.clientHeight - inset * 2) / state.sceneHeight,
+    1
+  );
+  state.viewport.scale = Math.max(.15, scale);
+  state.viewport.x = (graph.clientWidth - state.sceneWidth * state.viewport.scale) / 2;
+  state.viewport.y = (graph.clientHeight - state.sceneHeight * state.viewport.scale) / 2;
+  state.autoFit = true;
+  state.viewportInitialized = true;
+  applyViewport();
+}
+
+function centerGraphAtReadableScale() {
+  const graph = $('#graph');
+  const scale = Math.min((graph.clientWidth - 56) / state.sceneWidth, 1);
+  state.viewport.scale = Math.max(.25, scale);
+  state.viewport.x = (graph.clientWidth - state.sceneWidth * state.viewport.scale) / 2;
+  state.viewport.y = (graph.clientHeight - state.sceneHeight * state.viewport.scale) / 2;
+  state.autoFit = false;
+  state.viewportInitialized = true;
+  applyViewport();
+}
+
+function zoomGraph(factor, clientX, clientY) {
+  const graph = $('#graph');
+  const rect = graph.getBoundingClientRect();
+  const px = (clientX ?? (rect.left + rect.width / 2)) - rect.left;
+  const py = (clientY ?? (rect.top + rect.height / 2)) - rect.top;
+  const oldScale = state.viewport.scale;
+  const nextScale = Math.max(.15, Math.min(2.5, oldScale * factor));
+  const sceneX = (px - state.viewport.x) / oldScale;
+  const sceneY = (py - state.viewport.y) / oldScale;
+  state.viewport.scale = nextScale;
+  state.viewport.x = px - sceneX * nextScale;
+  state.viewport.y = py - sceneY * nextScale;
+  state.autoFit = false;
+  applyViewport();
+}
+
+function scheduleLayout() {
+  cancelAnimationFrame(state.layoutFrame);
+  state.layoutFrame = requestAnimationFrame(() => {
+    layoutNodes();
+    drawEdges();
+    if (!state.viewportInitialized) centerGraphAtReadableScale();
+    else if (state.autoFit) fitGraph();
+    else applyViewport();
+  });
+}
+
+function render(data) {
+  state.graph = data;
+  state.classColors = new Map(data.classes.map((item, index) => [item.id, palette[index % palette.length]]));
+  $('#model-title').textContent = title(data.model.id);
+  $('#station-count').textContent = data.nodes.length;
+  $('#class-count').textContent = data.classes.length;
+  $('#method').textContent = data.model.method ? title(data.model.method) : '—';
+  $('#nodes').innerHTML = data.nodes.map(renderNode).join('');
+  $('#legend').innerHTML = data.classes.map(item => `<span class="legend-item"><i class="legend-line" style="background:${state.classColors.get(item.id)}"></i>${title(item.id)}</span>`).join('');
+  renderClasses(data.classes);
+  scheduleLayout();
+}
+
+function setStatus(kind, label) {
+  $('#status-dot').className = `status-dot ${kind}`;
+  $('#solver-status').textContent = label;
+}
+
+async function loadModel() {
+  try {
+    const response = await fetch('/api/model');
+    if (!response.ok) throw new Error('Could not load model');
+    const data = await response.json();
+    render(data);
+    if (data.model.method) setStatus(data.model.stable ? 'success' : 'error', data.model.stable ? 'Solved · stable' : 'Solved · unstable');
+  } catch (error) { setStatus('error', error.message); }
+}
+
+$('#solve-button').addEventListener('click', async () => {
+  const button = $('#solve-button');
+  button.disabled = true;
+  setStatus('running', 'Solving network…');
+  try {
+    const response = await fetch('/api/solve', { method: 'POST' });
+    const data = await response.json();
+    if (!response.ok) throw new Error(data.error || 'Solve failed');
+    render(data);
+    setStatus(data.model.stable ? 'success' : 'error', data.model.stable ? 'Solved · stable' : 'Solved · unstable');
+  } catch (error) { setStatus('error', error.message); }
+  finally { button.disabled = false; }
+});
+
+$('#orientation').addEventListener('change', event => {
+  state.orientation = event.target.value;
+  state.autoFit = true;
+  scheduleLayout();
+});
+
+$('#zoom-in').addEventListener('click', () => zoomGraph(1.2));
+$('#zoom-out').addEventListener('click', () => zoomGraph(1 / 1.2));
+$('#fit-graph').addEventListener('click', fitGraph);
+
+const graphElement = $('#graph');
+graphElement.addEventListener('wheel', event => {
+  event.preventDefault();
+  zoomGraph(Math.exp(-event.deltaY * .0015), event.clientX, event.clientY);
+}, { passive: false });
+
+graphElement.addEventListener('pointerdown', event => {
+  if (event.button !== 0) return;
+  graphElement.setPointerCapture(event.pointerId);
+  graphElement.classList.add('is-panning');
+  state.pan = {
+    pointerId: event.pointerId,
+    startX: event.clientX,
+    startY: event.clientY,
+    viewportX: state.viewport.x,
+    viewportY: state.viewport.y
+  };
+});
+
+graphElement.addEventListener('pointermove', event => {
+  if (!state.pan || state.pan.pointerId !== event.pointerId) return;
+  state.viewport.x = state.pan.viewportX + event.clientX - state.pan.startX;
+  state.viewport.y = state.pan.viewportY + event.clientY - state.pan.startY;
+  state.autoFit = false;
+  applyViewport();
+});
+
+function stopPanning(event) {
+  if (!state.pan || state.pan.pointerId !== event.pointerId) return;
+  state.pan = null;
+  graphElement.classList.remove('is-panning');
+}
+
+graphElement.addEventListener('pointerup', stopPanning);
+graphElement.addEventListener('pointercancel', stopPanning);
+graphElement.addEventListener('dblclick', fitGraph);
+graphElement.addEventListener('keydown', event => {
+  if (event.key === '+' || event.key === '=') zoomGraph(1.2);
+  else if (event.key === '-') zoomGraph(1 / 1.2);
+  else if (event.key === '0') fitGraph();
+  else if (event.key.startsWith('Arrow')) {
+    event.preventDefault();
+    const amount = 28;
+    if (event.key === 'ArrowLeft') state.viewport.x += amount;
+    if (event.key === 'ArrowRight') state.viewport.x -= amount;
+    if (event.key === 'ArrowUp') state.viewport.y += amount;
+    if (event.key === 'ArrowDown') state.viewport.y -= amount;
+    state.autoFit = false;
+    applyViewport();
+  }
+});
+
+window.addEventListener('resize', scheduleLayout);
+new ResizeObserver(scheduleLayout).observe($('#graph'));
+loadModel();

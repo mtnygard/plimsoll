@@ -1,0 +1,335 @@
+(ns cljpdq.gui
+  "A dependency-free browser UI for inspecting and solving cljpdq models."
+  (:gen-class)
+  (:require [cljpdq.core :as pdq]
+            [clojure.edn :as edn]
+            [clojure.java.io :as io]
+            [clojure.string :as str])
+  (:import [com.sun.net.httpserver HttpExchange HttpHandler HttpServer]
+           [java.net InetSocketAddress]
+           [java.nio.charset StandardCharsets]
+           [java.util.concurrent Executors]))
+
+(def ^:private usage
+  (str "cljpdq queueing-network GUI\n\n"
+       "Usage:\n"
+       "  java -jar cljpdq-gui-standalone.jar --model MODEL.edn [options]\n"
+       "  java -jar cljpdq-gui-standalone.jar MODEL.edn [options]\n\n"
+       "Options:\n"
+       "  -m, --model PATH  Plain EDN model file (may be outside this project)\n"
+       "  -p, --port PORT   HTTP port; default 8080, or 0 for an available port\n"
+       "      --host HOST   Bind address; default 127.0.0.1\n"
+       "  -h, --help        Show this help\n"))
+
+(defn- parse-port [value]
+  (let [port (try (parse-long value) (catch Exception _ nil))]
+    (when-not (and port (<= 0 port 65535))
+      (throw (ex-info "Port must be an integer from 0 through 65535"
+                      {:value value})))
+    port))
+
+(defn parse-cli
+  "Parse standalone GUI command-line arguments. Public for launcher tests."
+  [args]
+  (loop [remaining (seq args)
+         options {:host "127.0.0.1" :port 8080}]
+    (if-let [arg (first remaining)]
+      (case arg
+        ("-h" "--help") (recur (next remaining) (assoc options :help true))
+        ("-m" "--model") (if-let [value (second remaining)]
+                              (recur (nnext remaining) (assoc options :model-path value))
+                              (throw (ex-info "--model requires a file path" {})))
+        ("-p" "--port") (if-let [value (second remaining)]
+                            (recur (nnext remaining) (assoc options :port (parse-port value)))
+                            (throw (ex-info "--port requires a value" {})))
+        "--host" (if-let [value (second remaining)]
+                   (recur (nnext remaining) (assoc options :host value))
+                   (throw (ex-info "--host requires a value" {})))
+        (if (str/starts-with? arg "-")
+          (throw (ex-info (str "Unknown option: " arg) {:option arg}))
+          (if (:model-path options)
+            (throw (ex-info (str "Unexpected argument: " arg) {:argument arg}))
+            (recur (next remaining) (assoc options :model-path arg)))))
+      options)))
+
+(defn- require-field [value field description]
+  (when-not (contains? value field)
+    (throw (ex-info (str description " requires " field) {:value value :field field}))))
+
+(defn normalize-model
+  "Apply DSL defaults to a plain data model and reject malformed structure."
+  [value]
+  (when-not (map? value)
+    (throw (ex-info "Model file must contain one EDN map" {:value value})))
+  (doseq [field [:id :resources :classes]]
+    (require-field value field "Model"))
+  (when-not (sequential? (:resources value))
+    (throw (ex-info ":resources must be a vector or list" {})))
+  (when-not (sequential? (:classes value))
+    (throw (ex-info ":classes must be a vector or list" {})))
+  (let [resources
+        (mapv (fn [resource]
+                (when-not (map? resource)
+                  (throw (ex-info "Every resource must be a map" {:resource resource})))
+                (require-field resource :id "Resource")
+                (pdq/resource (:id resource) (dissoc resource :id)))
+              (:resources value))
+        classes
+        (mapv (fn [class]
+                (when-not (map? class)
+                  (throw (ex-info "Every class must be a map" {:class class})))
+                (doseq [field [:id :type :demands]]
+                  (require-field class field "Class"))
+                (when-not (#{:open :closed} (:type class))
+                  (throw (ex-info "Class :type must be :open or :closed" {:class class})))
+                (when-not (map? (:demands class))
+                  (throw (ex-info "Class :demands must be a map" {:class class})))
+                (case (:type class)
+                  :open (do (require-field class :arrival-rate "Open class") class)
+                  :closed (do (require-field class :customers "Closed class")
+                              (merge {:think-time 0.0} class))))
+              (:classes value))
+        resource-ids (mapv :id resources)
+        class-ids (mapv :id classes)]
+    (when-not (= (count resource-ids) (count (distinct resource-ids)))
+      (throw (ex-info "Resource ids must be unique" {:ids resource-ids})))
+    (when-not (= (count class-ids) (count (distinct class-ids)))
+      (throw (ex-info "Class ids must be unique" {:ids class-ids})))
+    (when (and (contains? value :edges) (not (sequential? (:edges value))))
+      (throw (ex-info ":edges must be a vector or list" {})))
+    (doseq [edge (:edges value)]
+      (when-not (map? edge)
+        (throw (ex-info "Every edge must be a map" {:edge edge})))
+      (doseq [field [:source :target]]
+        (require-field edge field "Edge"))
+      (when-not (some #{(:source edge)} resource-ids)
+        (throw (ex-info "Edge source must name a resource" {:edge edge})))
+      (when-not (some #{(:target edge)} resource-ids)
+        (throw (ex-info "Edge target must name a resource" {:edge edge}))))
+    (assoc value :resources resources :classes classes)))
+
+(defn read-model
+  "Read a safe, data-only EDN model file from any filesystem location."
+  [path]
+  (try
+    (with-open [reader (java.io.PushbackReader. (io/reader path))]
+      (let [value (edn/read {:eof ::eof} reader)]
+        (when (= value ::eof)
+          (throw (ex-info "Model file is empty" {:path (str path)})))
+        (normalize-model value)))
+    (catch java.io.FileNotFoundException _
+      (throw (ex-info (str "Model file not found: " path) {:path (str path)})))
+    (catch Exception error
+      (if (and (ex-data error) (:path (ex-data error)))
+        (throw error)
+        (throw (ex-info (str "Could not read model " path ": " (.getMessage error))
+                        {:path (str path)} error))))))
+
+(defn- identifier [x]
+  (cond
+    (keyword? x) (name x)
+    (symbol? x) (name x)
+    :else (str x)))
+
+(defn- service-type [{:keys [id kind servers]}]
+  (let [label (str/lower-case (identifier id))]
+    (cond
+      (= kind :delay) "delay"
+      (= kind :msc) "cluster"
+      (re-find #"cpu|processor|compute" label) "cpu"
+      (re-find #"db|database|sql" label) "database"
+      (re-find #"disk|storage|volume" label) "storage"
+      (re-find #"net|http|gateway|router" label) "network"
+      (> servers 1) "cluster"
+      :else "service")))
+
+(defn- finite-number [x]
+  (when (and (number? x) (Double/isFinite (double x)))
+    (double x)))
+
+(defn- node-view [resource solved-node]
+  {:id (identifier (:id resource))
+   :label (identifier (:id resource))
+   :kind (identifier (:kind resource))
+   :serviceType (service-type resource)
+   :servers (:servers resource)
+   :saturated (boolean (:saturated? solved-node))
+   :metrics (when solved-node
+              {:utilization (finite-number (:utilization solved-node))
+               :utilizationPerServer (finite-number (:utilization-per-server solved-node))
+               :residenceTime (finite-number (:residence-time solved-node))
+               :queueLength (finite-number (:queue-length solved-node))})})
+
+(defn- class-view [class solved-class]
+  {:id (identifier (:id class))
+   :type (identifier (:type class))
+   :throughput (finite-number (:throughput solved-class))
+   :responseTime (finite-number (:response-time solved-class))
+   :queueLength (finite-number (:queue-length solved-class))})
+
+(defn- graph-edges [model]
+  (if (seq (:edges model))
+    (mapv (fn [i edge]
+            {:id (identifier (or (:id edge) (str "edge-" i)))
+             :source (identifier (:source edge))
+             :target (identifier (:target edge))
+             :classId (some-> (or (:class-id edge) (:class edge)) identifier)
+             :label (:label edge)
+             :closed (boolean (:closed edge))})
+          (range)
+          (:edges model))
+    (let [resources (:resources model)]
+      (->> (:classes model)
+           (mapcat
+            (fn [class]
+              (let [station-ids (->> resources
+                                     (keep #(when (contains? (:demands class) (:id %))
+                                              (identifier (:id %))))
+                                     vec)
+                    pairs (partition 2 1 station-ids)
+                    pairs (if (and (= :closed (:type class)) (> (count station-ids) 1))
+                            (concat pairs [[(peek station-ids) (first station-ids)]])
+                            pairs)]
+                (map-indexed
+                 (fn [i [source target]]
+                   {:id (str (identifier (:id class)) "-" i)
+                    :source source
+                    :target target
+                    :classId (identifier (:id class))
+                    :closed (= :closed (:type class))})
+                 pairs))))
+           vec))))
+
+(defn graph-data
+  "Return the stable, JSON-friendly graph projection for a model and optional solve."
+  ([model] (graph-data model nil))
+  ([model solution]
+   {:model {:id (identifier (:id model))
+            :method (some-> (:method solution) identifier)
+            :stable (when solution (boolean (:stable? solution)))
+            :approximate (boolean (:approximate? solution))}
+    :nodes (mapv #(node-view % (get-in solution [:nodes (:id %)]))
+                 (:resources model))
+    :edges (graph-edges model)
+    :classes (mapv #(class-view % (get-in solution [:classes (:id %)]))
+                   (:classes model))}))
+
+(declare encode-json)
+
+(defn- escape-json [s]
+  (str/escape (str s) {\" "\\\"" \\ "\\\\" \backspace "\\b"
+                       \formfeed "\\f" \newline "\\n" \return "\\r"
+                       \tab "\\t"}))
+
+(defn- encode-json [value]
+  (cond
+    (nil? value) "null"
+    (string? value) (str "\"" (escape-json value) "\"")
+    (keyword? value) (encode-json (name value))
+    (boolean? value) (str value)
+    (number? value) (if (Double/isFinite (double value)) (str value) "null")
+    (map? value) (str "{" (str/join "," (map (fn [[k v]]
+                                                  (str (encode-json (identifier k)) ":" (encode-json v)))
+                                                value)) "}")
+    (sequential? value) (str "[" (str/join "," (map encode-json value)) "]")
+    :else (encode-json (str value))))
+
+(def ^:private content-types
+  {"/" "text/html; charset=utf-8"
+   "/app.js" "text/javascript; charset=utf-8"
+   "/styles.css" "text/css; charset=utf-8"})
+
+(def ^:private assets
+  {"/" "public/index.html"
+   "/app.js" "public/app.js"
+   "/styles.css" "public/styles.css"})
+
+(defn- utf8-bytes [body]
+  (.getBytes (str body) StandardCharsets/UTF_8))
+
+(defn- respond! [^HttpExchange exchange status content-type body]
+  (let [payload (utf8-bytes body)]
+    (.set (.getResponseHeaders exchange) "Content-Type" content-type)
+    (.set (.getResponseHeaders exchange) "Cache-Control" "no-store")
+    (.sendResponseHeaders exchange status (alength payload))
+    (with-open [stream (.getResponseBody exchange)]
+      (.write stream payload))))
+
+(defn- asset-body [path]
+  (some-> (get assets path) io/resource slurp))
+
+(defn- handler [model last-solution]
+  (reify HttpHandler
+    (handle [_ exchange]
+      (let [path (.getPath (.getRequestURI exchange))
+            method (.getRequestMethod exchange)]
+        (try
+          (cond
+            (and (= method "GET") (= path "/api/model"))
+            (respond! exchange 200 "application/json; charset=utf-8"
+                      (encode-json (graph-data model @last-solution)))
+
+            (and (= method "POST") (= path "/api/solve"))
+            (let [solution (pdq/solve model)]
+              (reset! last-solution solution)
+              (respond! exchange 200 "application/json; charset=utf-8"
+                        (encode-json (graph-data model solution))))
+
+            (and (= method "GET") (contains? assets path))
+            (respond! exchange 200 (get content-types path) (asset-body path))
+
+            :else
+            (respond! exchange 404 "application/json; charset=utf-8"
+                      (encode-json {:error "Not found"})))
+          (catch Exception error
+            (respond! exchange 500 "application/json; charset=utf-8"
+                      (encode-json {:error (.getMessage error)}))))))))
+
+(defn start!
+  "Serve a browser UI for model. Returns {:server :port :url :stop}."
+  ([model] (start! model {}))
+  ([model {:keys [host port] :or {host "127.0.0.1" port 8080}}]
+   (let [server (HttpServer/create (InetSocketAddress. host (int port)) 0)
+         solution (atom nil)
+         executor (Executors/newCachedThreadPool)]
+     (.createContext server "/" (handler model solution))
+     (.setExecutor server executor)
+     (.start server)
+     (let [actual-port (.getPort (.getAddress server))]
+       {:server server
+        :port actual-port
+        :url (str "http://" host ":" actual-port)
+        :stop #(do (.stop server 0)
+                   (.shutdownNow executor))}))))
+
+(defn demo-model []
+  (pdq/model
+   :checkout-platform
+   [(pdq/resource :api-gateway)
+    (pdq/resource :application {:servers 4})
+    (pdq/resource :database)
+    (pdq/resource :network {:kind :delay})]
+   [(pdq/open-class :requests 35.0
+                    {:api-gateway 0.002
+                     :application {:visits 2.0 :service-time 0.004}
+                     :database {:visits 0.4 :service-time 0.012}
+                     :network 0.002})]))
+
+(defn -main [& args]
+  (try
+    (let [{:keys [model-path host port help]} (parse-cli args)]
+      (if help
+        (println usage)
+        (let [model (if model-path (read-model model-path) (demo-model))
+              {:keys [url stop]} (start! model {:host host :port port})]
+          (println (str "Loaded model " (identifier (:id model))
+                        (when model-path
+                          (str " from " (.getAbsolutePath (io/file model-path))))))
+          (println (str "cljpdq GUI is running at " url))
+          (.addShutdownHook (Runtime/getRuntime) (Thread. stop)))))
+    (catch Exception error
+      (binding [*out* *err*]
+        (println (str "Error: " (.getMessage error)))
+        (println)
+        (println usage))
+      (System/exit 1))))

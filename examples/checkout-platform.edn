@@ -1,0 +1,12 @@
+{:id :checkout-platform
+ :resources [{:id :api-gateway}
+             {:id :application :servers 4}
+             {:id :database}
+             {:id :network :kind :delay}]
+ :classes [{:id :requests
+            :type :open
+            :arrival-rate 35.0
+            :demands {:api-gateway 0.002
+                      :application {:visits 2.0 :service-time 0.004}
+                      :database {:visits 0.4 :service-time 0.012}
+                      :network 0.002}}]}

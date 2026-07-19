@@ -1,0 +1,143 @@
+# Design QA: topology-aware queue graph
+
+- Source visual truth: `C:\Users\MICHAE~1\AppData\Local\Temp\codex-clipboard-a3f87297-4cc3-4f4c-9ce3-b9ca1a2c637c.png`
+- Implementation screenshot: `C:\Users\Michael Nygard\.codex\visualizations\2026\07\19\019f7c08-55b7-7d83-9c57-90b25b6d69db\layout-fanout-after.png`
+- Combined comparison: `C:\Users\Michael Nygard\.codex\visualizations\2026\07\19\019f7c08-55b7-7d83-9c57-90b25b6d69db\layout-comparison.png`
+- Overload-state screenshot: `C:\Users\Michael Nygard\.codex\visualizations\2026\07\19\019f7c08-55b7-7d83-9c57-90b25b6d69db\layout-overload-after.png`
+- Mobile screenshot: `C:\Users\Michael Nygard\.codex\visualizations\2026\07\19\019f7c08-55b7-7d83-9c57-90b25b6d69db\layout-fanout-mobile.png`
+- Desktop viewport: 2000 × 1250
+- Mobile viewport: 390 × 844
+- State: solved cache/fan-out model; solved unstable overload model
+
+## Full-view comparison evidence
+
+The source uses resource declaration order as a wrapping grid. As a result,
+fan-out destinations occupy unrelated grid cells and the post-layout edge
+renderer produces backward loops and crossings. The revised implementation
+derives graph ranks from directed topology: edge cache, web API, then a single
+fan-out rank. All five edges move left-to-right, destination cards do not
+overlap, and the traffic annotations remain outside cards.
+
+The combined before/after image was inspected at the same solved state. The
+source crop and implementation section have different output dimensions, so
+the comparison is proportional rather than pixel-identical; the existing
+visual language was intentionally preserved.
+
+## Focused-region comparison evidence
+
+The service-flow section screenshots are already focused crops with readable
+cards and routes, so no tighter crop was necessary. The fan-out junction,
+destination endpoints, edge labels, card spacing, and legend were readable at
+full comparison scale.
+
+## Required fidelity surfaces
+
+- Fonts and typography: existing families, hierarchy, weights, and labels are
+  preserved. Sub-second residence values now use milliseconds, eliminating the
+  scientific-notation wrap seen in narrow cards.
+- Spacing and layout rhythm: nodes occupy topology-derived columns with even
+  vertical spacing. Six desktop cards have zero overlaps. The 390px layout has
+  no horizontal overflow and intentionally becomes a readable vertical list.
+- Colors and visual tokens: the existing neutral/green palette is preserved.
+  Workload colors are now stable between legend and edges. Saturation uses the
+  existing red semantic token.
+- Image and icon fidelity: existing service icons are preserved; this change
+  introduces no new image assets.
+- Copy and content: existing labels remain intact. Explicit edge labels expose
+  `20% cache miss`, `1 call`, and `6 calls`; saturation reads `Over capacity`.
+
+## Findings and comparison history
+
+### Iteration 1
+
+- [P1] Resource-order grid contradicts fan-out topology.
+  - Fix: replaced wrapping-grid placement with directed rank assignment and
+    vertically balanced rank groups.
+  - Evidence: revised capture has cache and gateway centered in the first two
+    ranks and all four fan-out destinations in the third.
+- [P1] Edges loop backward and cross cards.
+  - Fix: forward edges now use rank-aware Bézier routing; true back edges use a
+    dedicated lower gutter.
+  - Evidence: five rendered fan-out edges, no card overlaps, no browser errors.
+- [P2] Workload legend colors do not reliably match routes.
+  - Fix: class colors now drive both the legend and arrow markers.
+- [P2] Saturation is too easy to miss and infinite values look absent.
+  - Fix: added a red node treatment, `Over capacity` banner, and infinity glyphs
+    for residence time and queue length.
+
+### Iteration 2
+
+- [P2] Edge geometry was sampled while transform transitions were still moving
+  cards on first render.
+  - Fix: removed transform animation so nodes and SVG routes share one stable
+    layout frame.
+  - Evidence: overload capture shows four continuous forward edges and the
+    payment node correctly isolated in red.
+- [P2] Scientific notation plus the seconds suffix wrapped on narrow cards.
+  - Fix: sub-second durations now render in milliseconds.
+  - Evidence: the final overload and mobile captures have no wrapped metrics.
+
+## Verification
+
+- Desktop fan-out: 6 nodes, 5 routes, 5 edge labels, 0 card overlaps.
+- Desktop overload: 5 nodes, 4 routes, `payment` is the only saturated node.
+- Mobile: 390px content width equals viewport width; all 6 cards are present;
+  SVG edges are hidden for the intentional single-column presentation.
+- Primary interaction: Run solve tested for stable and unstable models.
+- Browser console: no errors in either desktop model or the mobile model.
+
+No actionable P0, P1, or P2 findings remain. The taller canvas for a rank with
+four destinations is an intentional trade-off that avoids crossings and keeps
+each service card readable.
+
+## Viewport controls iteration
+
+- Updated source: `C:\Users\Michael Nygard\.codex\visualizations\2026\07\19\019f7c08-55b7-7d83-9c57-90b25b6d69db\layout-fanout-after.png`
+- Readable-scale implementation: `C:\Users\Michael Nygard\.codex\visualizations\2026\07\19\019f7c08-55b7-7d83-9c57-90b25b6d69db\viewport-horizontal-readable.png`
+- Fit overview: `C:\Users\Michael Nygard\.codex\visualizations\2026\07\19\019f7c08-55b7-7d83-9c57-90b25b6d69db\viewport-horizontal-fit.png`
+- Top-to-bottom orientation: `C:\Users\Michael Nygard\.codex\visualizations\2026\07\19\019f7c08-55b7-7d83-9c57-90b25b6d69db\viewport-vertical-fit.png`
+- Combined comparison: `C:\Users\Michael Nygard\.codex\visualizations\2026\07\19\019f7c08-55b7-7d83-9c57-90b25b6d69db\viewport-comparison.png`
+
+### Iteration 3
+
+- [P1] The graph's height grows with topology, making complex models dominate
+  the page.
+  - Fix: moved nodes and edges into a fixed-height spatial viewport with pan
+    and zoom transforms.
+  - Evidence: the graph remains 620px tall on desktop and 520px on mobile,
+    independent of scene dimensions.
+- [P1] Users cannot inspect dense regions without losing whole-flow context.
+  - Fix: added pointer-centered wheel zoom, Zoom in/out buttons, drag panning,
+    keyboard navigation, a live percentage, double-click Fit, and a Fit button.
+  - Evidence: the verified transforms changed from 58% fit to 70% zoom, moved
+    by exactly the drag delta, and returned exactly to the original fit matrix.
+- [P2] The only orientation is left-to-right.
+  - Fix: added a Flow selector. Top-to-bottom uses the same ranks with vertical
+    edge routing and fits automatically after switching.
+- [P2] Cards consume too much space at useful reading scales.
+  - Fix: reduced node width, padding, type sizes, metric height, gaps, radii,
+    and shadows while preserving the established hierarchy and state colors.
+- [P2] Fit is too small to be the default reading state.
+  - Fix: the initial view now uses a readable width-fit scale (100% for the
+    sample); Fit is an explicit overview action (58% for the sample).
+
+### Viewport verification
+
+- Default: 100% readable scale.
+- Fit: 58%, all six nodes and five edges visible.
+- Zoom button: 58% to 70% with center anchoring.
+- Pan: scene translation followed the tested 80px × 45px pointer movement.
+- Refit: restored the exact pre-pan fit transform.
+- Top-to-bottom: cache, gateway, and four-target fan-out occupy three distinct
+  vertical ranks at 60% fit.
+- Mobile: 390px viewport equals 390px content width; 520px graph viewport; all
+  controls remain visible.
+- Primary interactions and console: solve, orientation, zoom, pan, Fit, and
+  mobile resize tested with no browser errors.
+
+The full comparison and focused graph captures were inspected. Typography,
+spacing, colors, icons, and copy remain consistent with the existing visual
+system; no new image assets were introduced. No actionable P0, P1, or P2
+findings remain after this iteration.
+
+final result: passed
