@@ -177,6 +177,13 @@ It supports resource `:servers`; open-class `:arrival-rate`; closed-class
 optional `:response-time-sla` for either class type. IDs, resource kinds,
 workload types, topology edges, and demand membership remain read-only.
 
+The same numeric state is available directly in the graph. Click a workload
+source to edit its arrival rate or population, think time, and SLA. Click a
+service station to edit server count and expand its per-workload visits and
+service times. Inline changes stay synchronized with the full parameter drawer
+and use the same changed-since-solve indicator, validation, Reset, and solve
+workflow.
+
 Edits remain in the browser until **Run updated solve** is selected. During
 that interval, existing metrics are retained but explicitly marked as results
 from the previous solve. The Reset action restores the last solved parameter

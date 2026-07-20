@@ -14,6 +14,7 @@ const state = {
   parameters: null,
   solvedParameters: null,
   dirty: false,
+  editingNodeId: null,
   lastData: null
 };
 const $ = (selector) => document.querySelector(selector);
@@ -70,6 +71,10 @@ function numberField(label, value, attributes) {
   return `<label class="parameter-field"><span>${label}</span><input type="number" value="${inputValue(value)}" ${attributes}></label>`;
 }
 
+function inlineNumberField(label, value, attributes) {
+  return `<label class="inline-field"><span>${label}</span><input type="number" value="${inputValue(value)}" ${attributes}></label>`;
+}
+
 function renderParameterEditor() {
   if (!state.parameters) return;
   const resources = state.parameters.resources.map(resource => `<section class="parameter-group">
@@ -104,7 +109,7 @@ function renderNode(node) {
       <div class="metric"><span>Residence</span><strong>${node.metrics.residenceTime == null ? unavailable : duration(node.metrics.residenceTime)}</strong></div>
       <div class="metric"><span>Per server</span><strong>${utilization(node.metrics.utilizationPerServer, 1)}</strong></div>
     </div>` : '<p class="empty-metrics">Run the solver to populate<br>station metrics.</p>';
-  return `<article class="node ${node.saturated ? 'saturated' : ''}" data-node-id="${node.id}">
+  return `<article class="node ${node.saturated ? 'saturated' : ''}" data-node-id="${node.id}" tabindex="0" title="Click to edit parameters">
     <div class="node-top"><div class="node-identity">${icon(node.serviceType)}<div><h3>${title(node.label)}</h3><div class="node-type">${node.serviceType} · ${node.kind}</div></div></div><div class="node-badges"><span class="server-badge">${node.servers}×</span></div></div>
     ${node.saturated ? '<div class="node-alert">Over capacity</div>' : ''}
     ${metrics}</article>`;
@@ -122,11 +127,76 @@ function renderWorkload(workload) {
        <div><span>Response</span><strong>${duration(workload.responseTime)}</strong></div>`
     : `<div><span>Population</span><strong class="workload-primary">${parameters?.customers ?? workload.customers} users</strong></div>
        <div><span>Think time</span><strong class="workload-secondary">${duration(parameters?.thinkTime ?? workload.thinkTime)}</strong></div>`;
-  return `<article class="node workload-node workload-${workload.workloadType} sla-${slaClass}" data-node-id="${workload.id}" data-class-id="${workload.classId}" style="--workload-color:${color}">
+  return `<article class="node workload-node workload-${workload.workloadType} sla-${slaClass}" data-node-id="${workload.id}" data-class-id="${workload.classId}" tabindex="0" title="Click to edit parameters" style="--workload-color:${color}">
     <div class="node-top"><div class="node-identity">${icon(workload.workloadType)}<div><h3>${title(workload.label)}</h3><div class="node-type">${workload.workloadType === 'open' ? 'Inbound arrivals' : 'Circulating population'}</div></div></div><span class="source-badge">Source</span></div>
     <div class="workload-facts">${workloadFacts}</div>
     <div class="workload-sla"><strong>${slaLabel}</strong><span>${slaDetail}</span></div>
   </article>`;
+}
+
+function workloadEditor(workload) {
+  const parameters = state.parameters.classes.find(item => item.id === workload.classId);
+  const fields = parameters.type === 'open'
+    ? inlineNumberField('Arrival / sec', parameters.arrivalRate, `min="0" step="any" required data-scope="class" data-id="${parameters.id}" data-field="arrivalRate"`)
+    : inlineNumberField('Customers', parameters.customers, `min="0" step="1" required data-scope="class" data-id="${parameters.id}" data-field="customers"`) +
+      inlineNumberField('Think time (sec)', parameters.thinkTime, `min="0" step="any" required data-scope="class" data-id="${parameters.id}" data-field="thinkTime"`);
+  return `${fields}${inlineNumberField('Response SLA (sec)', parameters.responseTimeSla, `min="0.000001" step="any" placeholder="Optional" data-scope="class" data-id="${parameters.id}" data-field="responseTimeSla"`)}`;
+}
+
+function stationEditor(resourceId) {
+  const resource = state.parameters.resources.find(item => item.id === resourceId);
+  const demands = state.parameters.classes.flatMap(workload => {
+    const demand = workload.demands.find(item => item.resourceId === resourceId);
+    if (!demand) return [];
+    const color = state.classColors.get(workload.id) || palette[0];
+    return [`<div class="inline-demand-row">
+      <div class="inline-demand-name"><i style="background:${color}"></i>${title(workload.id)}</div>
+      ${inlineNumberField('Visits', demand.visits, `min="0" step="any" required data-scope="demand" data-class-id="${workload.id}" data-resource-id="${resourceId}" data-field="visits"`)}
+      ${inlineNumberField('Service (sec)', demand.serviceTime, `min="0" step="any" required data-scope="demand" data-class-id="${workload.id}" data-resource-id="${resourceId}" data-field="serviceTime"`)}
+    </div>`];
+  });
+  const demandEditor = demands.length
+    ? `<details class="inline-demands"><summary>Workload demands <span>${demands.length}</span></summary><div>${demands.join('')}</div></details>`
+    : '<p class="inline-empty">No workload demands at this station.</p>';
+  return `${inlineNumberField('Servers', resource.servers, `min="1" step="1" required data-scope="resource" data-id="${resource.id}" data-field="servers"`)}${demandEditor}`;
+}
+
+function inlineEditorMarkup(nodeId) {
+  const workload = state.lastData.workloads.find(item => item.id === nodeId);
+  const fields = workload ? workloadEditor(workload) : stationEditor(nodeId);
+  return `<div class="inline-node-editor" role="group" aria-label="Edit ${title(workload?.label || nodeId)} parameters">
+    <div class="inline-editor-heading"><strong>Parameters</strong><button type="button" class="inline-editor-close" aria-label="Finish editing">Done</button></div>
+    <div class="inline-editor-fields">${fields}</div>
+    <p class="inline-editor-note">Changes apply on the next solve.</p>
+  </div>`;
+}
+
+function closeInlineEditor({focus = false} = {}) {
+  const nodeId = state.editingNodeId;
+  if (!nodeId) return;
+  const card = document.querySelector(`[data-node-id="${CSS.escape(nodeId)}"]`);
+  card?.querySelector('.inline-node-editor')?.remove();
+  card?.classList.remove('editing');
+  card?.setAttribute('aria-expanded', 'false');
+  state.editingNodeId = null;
+  if (focus) card?.focus();
+}
+
+function openInlineEditor(nodeId) {
+  if (state.editingNodeId === nodeId) return;
+  closeInlineEditor();
+  if ($('#parameter-panel').classList.contains('open')) closeParameterPanel(false);
+  const card = document.querySelector(`[data-node-id="${CSS.escape(nodeId)}"]`);
+  if (!card) return;
+  state.editingNodeId = nodeId;
+  card.classList.add('editing');
+  card.setAttribute('aria-expanded', 'true');
+  card.insertAdjacentHTML('beforeend', inlineEditorMarkup(nodeId));
+}
+
+function toggleInlineEditor(nodeId) {
+  if (state.editingNodeId === nodeId) closeInlineEditor({focus: true});
+  else openInlineEditor(nodeId);
 }
 
 function renderClasses(classes) {
@@ -382,6 +452,7 @@ function updateDirtyState() {
 
 function render(data) {
   state.lastData = data;
+  state.editingNodeId = null;
   state.parameters = deepClone(data.parameters);
   state.solvedParameters = deepClone(data.parameters);
   state.dirty = false;
@@ -415,28 +486,30 @@ async function loadModel() {
 }
 
 function openParameterPanel() {
+  closeInlineEditor();
   $('#parameter-backdrop').hidden = false;
   $('#parameter-panel').classList.add('open');
   $('#parameter-panel').setAttribute('aria-hidden', 'false');
   setTimeout(() => $('#parameter-panel input')?.focus(), 220);
 }
 
-function closeParameterPanel() {
+function closeParameterPanel(returnFocus = true) {
   $('#parameter-panel').classList.remove('open');
   $('#parameter-panel').setAttribute('aria-hidden', 'true');
   $('#parameter-backdrop').hidden = true;
-  $('#edit-parameters').focus();
+  if (returnFocus) $('#edit-parameters').focus();
 }
 
 $('#edit-parameters').addEventListener('click', openParameterPanel);
 $('#close-parameters').addEventListener('click', closeParameterPanel);
 $('#parameter-backdrop').addEventListener('click', closeParameterPanel);
 document.addEventListener('keydown', event => {
-  if (event.key === 'Escape' && $('#parameter-panel').classList.contains('open')) closeParameterPanel();
+  if (event.key !== 'Escape') return;
+  if ($('#parameter-panel').classList.contains('open')) closeParameterPanel();
+  else if (state.editingNodeId) closeInlineEditor({focus: true});
 });
 
-$('#parameter-fields').addEventListener('input', event => {
-  const input = event.target.closest('input[data-scope]');
+function applyParameterInput(input) {
   if (!input || !state.parameters) return;
   const value = input.value === '' ? null : input.valueAsNumber;
   if (input.dataset.scope === 'resource') {
@@ -451,9 +524,15 @@ $('#parameter-fields').addEventListener('input', event => {
     demand[input.dataset.field] = value;
   }
   updateDirtyState();
+}
+
+$('#parameter-fields').addEventListener('input', event => {
+  const input = event.target.closest('input[data-scope]');
+  applyParameterInput(input);
 });
 
 $('#reset-parameters').addEventListener('click', () => {
+  closeInlineEditor();
   state.parameters = deepClone(state.solvedParameters);
   renderParameterEditor();
   updateDirtyState();
@@ -461,6 +540,12 @@ $('#reset-parameters').addEventListener('click', () => {
 
 async function solveModel() {
   const form = $('#parameter-form');
+  const invalidInlineInput = document.querySelector('.inline-node-editor input:invalid');
+  if (invalidInlineInput) {
+    invalidInlineInput.reportValidity();
+    invalidInlineInput.focus();
+    return;
+  }
   if (state.parameters && !form.reportValidity()) {
     openParameterPanel();
     return;
@@ -495,13 +580,40 @@ $('#zoom-out').addEventListener('click', () => zoomGraph(1 / 1.2));
 $('#fit-graph').addEventListener('click', fitGraph);
 
 const graphElement = $('#graph');
+const nodesElement = $('#nodes');
+
+nodesElement.addEventListener('click', event => {
+  if (event.target.closest('.inline-editor-close')) {
+    closeInlineEditor({focus: true});
+    return;
+  }
+  if (event.target.closest('.inline-node-editor')) return;
+  const card = event.target.closest('.node[data-node-id]');
+  if (card) toggleInlineEditor(card.dataset.nodeId);
+});
+
+nodesElement.addEventListener('keydown', event => {
+  const card = event.target.closest('.node[data-node-id]');
+  if (!card || event.target !== card || !['Enter', ' '].includes(event.key)) return;
+  event.preventDefault();
+  toggleInlineEditor(card.dataset.nodeId);
+});
+
+nodesElement.addEventListener('input', event => {
+  const input = event.target.closest('.inline-node-editor input[data-scope]');
+  if (!input) return;
+  applyParameterInput(input);
+  renderParameterEditor();
+});
+
 graphElement.addEventListener('wheel', event => {
   event.preventDefault();
+  if (event.target.closest('.inline-node-editor')) return;
   zoomGraph(Math.exp(-event.deltaY * .0015), event.clientX, event.clientY);
 }, { passive: false });
 
 graphElement.addEventListener('pointerdown', event => {
-  if (event.button !== 0) return;
+  if (event.button !== 0 || event.target.closest('.node')) return;
   graphElement.setPointerCapture(event.pointerId);
   graphElement.classList.add('is-panning');
   state.pan = {
@@ -529,8 +641,11 @@ function stopPanning(event) {
 
 graphElement.addEventListener('pointerup', stopPanning);
 graphElement.addEventListener('pointercancel', stopPanning);
-graphElement.addEventListener('dblclick', fitGraph);
+graphElement.addEventListener('dblclick', event => {
+  if (!event.target.closest('.node')) fitGraph();
+});
 graphElement.addEventListener('keydown', event => {
+  if (event.target.closest('input, button, summary')) return;
   if (event.key === '+' || event.key === '=') zoomGraph(1.2);
   else if (event.key === '-') zoomGraph(1 / 1.2);
   else if (event.key === '0') fitGraph();

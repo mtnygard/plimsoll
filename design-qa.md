@@ -222,4 +222,64 @@ metrics. Existing service-card density, left-to-right default, pan/zoom/Fit,
 and parameter editing remain intact. No actionable P0, P1, or P2 findings
 remain.
 
+## In-node parameter editing
+
+- Open workload editor: `C:\Users\Michael Nygard\.codex\visualizations\2026\07\19\019f7c08-55b7-7d83-9c57-90b25b6d69db\inline-edit-workload.png`
+- Station demand editor: `C:\Users\Michael Nygard\.codex\visualizations\2026\07\19\019f7c08-55b7-7d83-9c57-90b25b6d69db\inline-edit-station-demands.png`
+- Closed workload editor: `C:\Users\Michael Nygard\.codex\visualizations\2026\07\19\019f7c08-55b7-7d83-9c57-90b25b6d69db\inline-edit-closed-workload.png`
+
+### Iteration 6
+
+- [P1] Parameter tuning required leaving the graph for the full drawer.
+  - Fix: clicking a workload or service-station card expands an editor inside
+    that card. Open workloads expose arrival rate and SLA; closed workloads
+    expose population, think time, and SLA; stations expose server count.
+- [P1] Visits and service time are class-specific and cannot be represented by
+  a single station value.
+  - Fix: station editors contain a compact, expandable demand section with one
+    colored row per participating workload.
+- [P1] Two editing surfaces could drift apart.
+  - Fix: inline inputs and the full drawer share the same parameter object;
+    browser verification confirmed edits made in a node appear in the drawer
+    and survive the next solve.
+- [P2] Graph gestures could interfere with number inputs.
+  - Fix: node interactions no longer start panning; wheel events over the
+    editor neither zoom the graph nor increment number inputs; graph keyboard
+    shortcuts ignore editor controls.
+- [P2] Editors must remain usable without permanently consuming graph space.
+  - Fix: editors layer over the selected card and may extend as a temporary
+    popover when station demands are expanded.
+
+### In-node editor verification
+
+- Open workload: arrival and SLA fields present; changing arrival from 100 to
+  120/sec updates the source card and dirty state immediately.
+- Closed workload: customers, think time, and SLA fields present; changing to
+  16 users and 40s updates the source card immediately.
+- Station: server count visible directly; Edge Cache demand expansion contains
+  both Cache Hits and Cache Misses with visits and service-time inputs.
+- Synchronization: the drawer reflected inline arrival `120` and service time
+  `0.0005`; solving cleared dirty state and closed the inline editor.
+- Interaction: wheel isolation passed; expanded graph had zero card overlaps.
+- Mobile: 390px content equals the 390px viewport and the inline editor opens.
+- Browser console and page errors: none.
+
+The graph retains its left-to-right default, compact closed-card state, and
+existing drawer. The inline surface uses the established colors, typography,
+validation, stale-result messaging, and solve lifecycle. No actionable P0,
+P1, or P2 findings remain.
+
+### Iteration 7: spatial stability
+
+- Stable workload editor: `C:\Users\Michael Nygard\.codex\visualizations\2026\07\19\019f7c08-55b7-7d83-9c57-90b25b6d69db\inline-edit-stable-workload.png`
+- Stable station editor: `C:\Users\Michael Nygard\.codex\visualizations\2026\07\19\019f7c08-55b7-7d83-9c57-90b25b6d69db\inline-edit-stable-station.png`
+- [P1] Opening an editor changed zoom, panning translation, and graph ranks,
+  breaking the user's spatial memory of the network.
+  - Fix: removed all editor-triggered viewport and layout operations. The
+    editor is now an absolutely positioned layer attached to the selected card;
+    expanding demands changes only that layer.
+- Verification captured the scene transform and every node's transform before
+  editing, after opening a workload, after closing it, and after opening station
+  demands. All four snapshots were exactly equal. Browser errors: none.
+
 final result: passed

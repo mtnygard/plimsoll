@@ -32,7 +32,10 @@ graph, arrow keys pan, `+`/`-` zoom, and `0` fits.
 
 Select **Edit parameters** to tune server counts, workload intensity or
 population, think time, visits, service time, and response-time SLA. Model
-shape and identifiers stay fixed. When an input differs from the last solved
+shape and identifiers stay fixed. You can also click a node in the graph:
+workload sources expose their workload parameters, while service stations
+expose server count and an expandable list of per-workload demands. When an
+input differs from the last solved
 snapshot, the GUI marks all displayed results as out of date until the next
 solve. SLA results are shown per workload as met or missed.
 
