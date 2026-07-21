@@ -76,6 +76,48 @@
         <div class="section-heading"><div><p class="eyebrow">Workloads</p><h2>End-to-end results</h2></div></div>
         <div id="class-cards" class="class-cards"></div>
       </section>
+
+      <section id="simulation-section" class="simulation-section">
+        <div class="section-heading simulation-heading">
+          <div><p class="eyebrow">Simulation</p><h2>Pressure over time</h2></div>
+          <div class="simulation-actions">
+            <label>Duration<input id="sim-duration" type="number" min="0.000001" step="any" value="60"></label>
+            <label>Bucket<input id="sim-period" type="number" min="0.000001" step="any" value="1"></label>
+            <label>Warm-up<input id="sim-warmup" type="number" min="0" step="any" value="0"></label>
+            <label class="seed-field">Seed<input id="sim-seed" type="text" pattern="[0-9a-fA-F]{32}" placeholder="Generate automatically"></label>
+            <label class="timeline-field">Start time<input id="sim-start-time" type="text" placeholder="2026-07-20T13:00:00Z"></label>
+            <label class="zone-field">Time zone<input id="sim-time-zone" type="text" placeholder="America/Chicago"></label>
+            <label>Time unit<select id="sim-time-unit"><option value="milliseconds">Milliseconds</option><option value="seconds" selected>Seconds</option><option value="minutes">Minutes</option><option value="hours">Hours</option></select></label>
+            <button id="run-simulation" class="solve-button compact" type="button">Run simulation</button>
+            <button id="cancel-simulation" class="secondary-button compact" type="button" disabled>Cancel</button>
+          </div>
+        </div>
+        <div class="simulation-status" aria-live="polite">
+          <div><span id="simulation-dot" class="status-dot idle"></span><strong id="simulation-status">Ready to run</strong></div>
+          <progress id="simulation-progress" max="1" value="0"></progress>
+          <span id="simulation-seed-label">No run yet</span>
+          <button id="replay-simulation" class="secondary-button compact" type="button" disabled>Replay seed</button>
+          <button id="reset-time-range" class="secondary-button compact" type="button" disabled>Reset time range</button>
+        </div>
+        <div id="simulation-playback" class="simulation-playback" hidden>
+          <button id="simulation-play" class="secondary-button compact" type="button" aria-label="Play simulation">Play</button>
+          <button id="simulation-step-back" class="secondary-button compact" type="button" aria-label="Previous simulation bucket">−1 bucket</button>
+          <input id="simulation-scrubber" type="range" min="0" max="60" value="0" step="1" aria-label="Simulation playback time">
+          <button id="simulation-step-forward" class="secondary-button compact" type="button" aria-label="Next simulation bucket">+1 bucket</button>
+          <label>Playback<select id="simulation-playback-rate"><option value="1">1×</option><option value="10" selected>10×</option><option value="60">60×</option><option value="300">300×</option><option value="fit">Fit in 30 sec</option></select></label>
+          <output id="simulation-playback-time">t+0 seconds</output>
+        </div>
+        <p class="simulation-hint">The scrubber shows interval-average bucket values. Hover for synchronized values, drag a chart to zoom, Shift-drag to pan, and Alt-click a legend item to isolate it.</p>
+        <div id="simulation-dashboard" class="simulation-dashboard" hidden>
+          <article class="simulation-panel"><h3>Class throughput</h3><canvas data-scope="classes" data-metric="throughput"></canvas><div class="chart-legend"></div></article>
+          <article class="simulation-panel"><h3>Class response time</h3><canvas data-scope="classes" data-metric="responseTime"></canvas><div class="chart-legend"></div></article>
+          <article class="simulation-panel"><h3>Class queue length</h3><canvas data-scope="classes" data-metric="queueLength"></canvas><div class="chart-legend"></div></article>
+          <article class="simulation-panel"><h3>Resource utilization / server</h3><canvas data-scope="nodes" data-metric="utilizationPerServer"></canvas><div class="chart-legend"></div></article>
+          <article class="simulation-panel"><h3>Resource queue length</h3><canvas data-scope="nodes" data-metric="queueLength"></canvas><div class="chart-legend"></div></article>
+          <article class="simulation-panel"><h3>Resource residence time</h3><canvas data-scope="nodes" data-metric="residenceTime"></canvas><div class="chart-legend"></div></article>
+          <div id="simulation-tooltip" class="simulation-tooltip" hidden></div>
+        </div>
+      </section>
     </main>
     <div id="parameter-backdrop" class="parameter-backdrop" hidden></div>
     <aside id="parameter-panel" class="parameter-panel" aria-labelledby="parameter-title" aria-hidden="true">
@@ -95,7 +137,7 @@
         </div>
       </div>
     </aside>
-    <footer><span>Analytic queueing models, made visible.</span><span>cljpdq</span></footer>
+    <footer><span>Analytic and simulated queueing models, made visible.</span><span>cljpdq</span></footer>
     <script src="/app.js"></script>
   </body>
 </html>

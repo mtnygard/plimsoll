@@ -20,7 +20,7 @@
       (let [{:keys [exit-code output]}
             (execute-edn ["--template" template])]
         (is (zero? exit-code))
-        (is (= 1 (:cljpdq/schema-version output)))
+        (is (= 2 (:cljpdq/schema-version output)))
         (is (seq (:resources output)))
         (is (seq (:classes output)))))))
 
@@ -49,14 +49,14 @@
 
 (deftest stdin-models-are-supported
   (let [input (StringReader.
-               "{:id :stdin :resources [{:id :cpu}] :classes [{:id :work :type :open :arrival-rate 2.0 :demands {:cpu 0.1}}]}")
+               "{:cljpdq/schema-version 2 :id :stdin :resources [{:id :cpu}] :classes [{:id :work :type :open :arrival-rate 2.0 :route [:cpu] :demands {:cpu 0.1}}]}")
         result (execute-edn ["--model" "-"] input)]
     (is (zero? (:exit-code result)))
     (is (= "stdin" (get-in result [:output :model])))))
 
 (deftest validate-returns-all-structured-errors
   (let [input (StringReader.
-               "{:id :bad :resources [{:id :cpu :servers 0}] :classes []}")
+               "{:cljpdq/schema-version 2 :id :bad :resources [{:id :cpu :servers 0}] :classes []}")
         result (execute-edn ["--model" "-" "--validate"] input)
         codes (set (map :code (get-in result [:output :errors])))]
     (is (= 2 (:exit-code result)))

@@ -2,12 +2,15 @@
   "A dependency-free browser UI for inspecting and solving cljpdq models."
   (:gen-class)
   (:require [cljpdq.core :as pdq]
+            [cljpdq.simulation :as simulation]
+            [cljpdq.simulation-export :as simulation-export]
             [clojure.edn :as edn]
             [clojure.java.io :as io]
             [clojure.string :as str])
   (:import [com.sun.net.httpserver HttpExchange HttpHandler HttpServer]
            [java.net InetSocketAddress]
            [java.nio.charset StandardCharsets]
+           [java.util UUID]
            [java.util.concurrent Executors]))
 
 (def ^:private usage
@@ -361,6 +364,13 @@
             :method (some-> (:method solution) identifier)
             :stable (when solution (boolean (:stable? solution)))
             :approximate (boolean (:approximate? solution))}
+    :simulation {:duration (:duration model 60.0)
+                 :samplePeriod (:sample-period model 1.0)
+                 :warmUp (:warm-up model 0.0)
+                 :seed (:seed model)
+                 :startTime (:start-time model)
+                 :displayTimeZone (:display-time-zone model)
+                 :timeUnit (name (:time-unit model :seconds))}
     :nodes (mapv #(node-view % (get-in solution [:nodes (:id %)]))
                  (:resources model))
     :workloads (mapv #(workload-view model % (get-in solution [:classes (:id %)]))
@@ -419,7 +429,33 @@
     (when-not (str/blank? body)
       (edn/read-string body))))
 
-(defn- handler [current-model last-solution]
+(defn- simulation-options [input]
+  (cond-> {}
+    (contains? input :duration) (assoc :duration (:duration input))
+    (contains? input :samplePeriod) (assoc :sample-period (:samplePeriod input))
+    (contains? input :sample-period) (assoc :sample-period (:sample-period input))
+    (contains? input :warmUp) (assoc :warm-up (:warmUp input))
+    (contains? input :warm-up) (assoc :warm-up (:warm-up input))
+    (contains? input :startTime) (assoc :start-time (:startTime input))
+    (contains? input :start-time) (assoc :start-time (:start-time input))
+    (contains? input :displayTimeZone) (assoc :display-time-zone (:displayTimeZone input))
+    (contains? input :display-time-zone) (assoc :display-time-zone (:display-time-zone input))
+    (contains? input :timeUnit) (assoc :time-unit (some-> (:timeUnit input) keyword))
+    (contains? input :time-unit) (assoc :time-unit (some-> (:time-unit input) keyword))
+    (and (contains? input :seed) (some? (:seed input)) (not= "" (:seed input)))
+    (assoc :seed (:seed input))))
+
+(defn- active-job? [job]
+  (= :running (:status job)))
+
+(defn- job-wire [job]
+  (cond-> {:id (:id job)
+           :status (some-> (:status job) name)
+           :progress (:progress job)
+           :error (:error job)}
+    (:result job) (assoc :result (simulation-export/wire-result (:result job)))))
+
+(defn- handler [current-model last-solution simulation-job simulation-executor]
   (reify HttpHandler
     (handle [_ exchange]
       (let [path (.getPath (.getRequestURI exchange))
@@ -441,6 +477,63 @@
               (respond! exchange 200 "application/json; charset=utf-8"
                         (encode-json (graph-data model solution))))
 
+            (and (= method "POST") (= path "/api/simulations"))
+            (if (active-job? @simulation-job)
+              (respond! exchange 409 "application/json; charset=utf-8"
+                        (encode-json {:error "A simulation is already running"}))
+              (let [input (or (request-edn exchange) {})
+                    options (simulation-options input)
+                    id (str (UUID/randomUUID))
+                    cancelled (atom false)
+                    previous-result (:result @simulation-job)
+                    initial {:id id :status :running :progress 0.0 :cancelled cancelled
+                             :previous-result previous-result}]
+                (reset! simulation-job initial)
+                (.submit simulation-executor
+                         ^Runnable
+                         (fn []
+                           (try
+                             (let [result
+                                   (simulation/simulate
+                                    @current-model
+                                    (assoc options
+                                           :cancelled? #(boolean @cancelled)
+                                           :progress #(swap! simulation-job assoc
+                                                             :progress (:fraction %))))]
+                               (swap! simulation-job assoc :status :complete
+                                      :progress 1.0 :result result))
+                             (catch clojure.lang.ExceptionInfo error
+                               (swap! simulation-job assoc
+                                      :status (if (= :cancelled (:code (ex-data error)))
+                                                :cancelled :failed)
+                                      :result (:previous-result @simulation-job)
+                                      :error (.getMessage error)))
+                             (catch Exception error
+                               (swap! simulation-job assoc :status :failed
+                                      :result (:previous-result @simulation-job)
+                                      :error (.getMessage error))))))
+                (respond! exchange 202 "application/json; charset=utf-8"
+                          (encode-json (job-wire @simulation-job)))))
+
+            (and (= method "GET") (str/starts-with? path "/api/simulations/"))
+            (let [id (subs path (count "/api/simulations/"))
+                  job @simulation-job]
+              (if (= id (:id job))
+                (respond! exchange 200 "application/json; charset=utf-8"
+                          (encode-json (job-wire job)))
+                (respond! exchange 404 "application/json; charset=utf-8"
+                          (encode-json {:error "Simulation not found"}))))
+
+            (and (= method "DELETE") (str/starts-with? path "/api/simulations/"))
+            (let [id (subs path (count "/api/simulations/"))
+                  job @simulation-job]
+              (if (and (= id (:id job)) (active-job? job))
+                (do (reset! (:cancelled job) true)
+                    (respond! exchange 202 "application/json; charset=utf-8"
+                              (encode-json {:id id :status "cancelling"})))
+                (respond! exchange 404 "application/json; charset=utf-8"
+                          (encode-json {:error "Active simulation not found"}))))
+
             (and (= method "GET") (contains? assets path))
             (respond! exchange 200 (get content-types path) (asset-body path))
 
@@ -461,8 +554,10 @@
    (let [server (HttpServer/create (InetSocketAddress. host (int port)) 0)
          current-model (atom model)
          solution (atom nil)
-         executor (Executors/newCachedThreadPool)]
-     (.createContext server "/" (handler current-model solution))
+         simulation-job (atom nil)
+         executor (Executors/newCachedThreadPool)
+         simulation-executor (Executors/newSingleThreadExecutor)]
+     (.createContext server "/" (handler current-model solution simulation-job simulation-executor))
      (.setExecutor server executor)
      (.start server)
      (let [actual-port (.getPort (.getAddress server))]
@@ -470,6 +565,8 @@
         :port actual-port
         :url (str "http://" host ":" actual-port)
         :stop #(do (.stop server 0)
+                   (when-let [cancelled (:cancelled @simulation-job)] (reset! cancelled true))
+                   (.shutdownNow simulation-executor)
                    (.shutdownNow executor))}))))
 
 (defn demo-model []

@@ -37,7 +37,8 @@
   Each demand entry can be either a number, meaning service demand, or a map:
   `{:service-time 0.01 :visits 4}`. Demand is visits * service-time."
   [id arrival-rate demands]
-  {:id id :type :open :arrival-rate arrival-rate :demands demands})
+  {:id id :type :open :arrival-rate arrival-rate
+   :route (vec (keys demands)) :demands demands})
 
 (def create-open
   "PDQ-flavored alias for `open-class`."
@@ -52,6 +53,7 @@
   {:id id :type :closed
    :customers customers
    :think-time think-time
+   :route (vec (keys demands))
    :demands demands})
 
 (def create-closed
@@ -61,13 +63,14 @@
 (defn model
   "Build a model from resources and workload classes."
   [id resources classes]
-  {:id id
+  {:cljpdq/schema-version 2
+   :id id
    :resources (vec resources)
    :classes (vec classes)})
 
 (defn init-model
   "Build an empty model or a model from resources and classes."
-  ([id] {:id id :resources [] :classes []})
+  ([id] {:cljpdq/schema-version 2 :id id :resources [] :classes []})
   ([id resources classes] (model id resources classes)))
 
 (defn add-resource
@@ -86,18 +89,22 @@
           (fn [classes]
             (mapv (fn [c] (if (= class-id (:id c)) (f c) c)) classes))))
 
+(defn- assoc-demand-and-route [class resource-id value]
+  (cond-> (assoc-in class [:demands resource-id] value)
+    (not (some #{resource-id} (:route class))) (update :route (fnil conj []) resource-id)))
+
 (defn set-demand
   "Return `m` with a service demand assigned to `resource-id` for `class-id`."
   [m resource-id class-id service-demand]
   (update-class m class-id
-                #(assoc-in % [:demands resource-id] service-demand)))
+                #(assoc-demand-and-route % resource-id service-demand)))
 
 (defn set-visits
   "Return `m` with visit count and service time assigned to a class/resource."
   [m resource-id class-id visits service-time]
   (update-class m class-id
-                #(assoc-in % [:demands resource-id]
-                           {:visits visits :service-time service-time})))
+                #(assoc-demand-and-route % resource-id
+                                         {:visits visits :service-time service-time})))
 
 (defn- positive?* [x]
   (and (number? x) (pos? x)))
@@ -557,6 +564,11 @@
       #{:open :closed} (solve-mixed m)
       (throw (ex-info "Unsupported workload type combination"
                       {:types types})))))
+
+(defn simulate
+  "Run a time-varying discrete-event simulation of a schema-v2 model."
+  ([m] ((requiring-resolve 'cljpdq.simulation/simulate) m))
+  ([m options] ((requiring-resolve 'cljpdq.simulation/simulate) m options)))
 
 (defn get-thruput
   "Return throughput for a workload class in a solved model."

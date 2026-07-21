@@ -2,7 +2,10 @@
 ;; capacity, but the three payment workers receive more work than they can
 ;; complete. The solve should report an unstable model and mark :payment as
 ;; saturated at 125% utilization per server.
-{:id :flash-sale-overload
+{:cljpdq/schema-version 2
+ :id :flash-sale-overload
+ :duration 120.0
+ :sample-period 1.0
 
  :resources
  [{:id :ingress :servers 8}
@@ -22,6 +25,7 @@
    :type :open
    :arrival-rate 250.0
    :response-time-sla 0.100
+   :route [:ingress :inventory :checkout :payment :orders]
    :demands
    {:ingress {:visits 1.0 :service-time 0.0008}
     :inventory {:visits 1.0 :service-time 0.0030}

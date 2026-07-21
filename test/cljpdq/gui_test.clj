@@ -1,6 +1,7 @@
 (ns cljpdq.gui-test
   (:require [cljpdq.core :as pdq]
             [cljpdq.gui :as gui]
+            [clojure.java.io :as io]
             [clojure.string :as str]
             [clojure.test :refer [deftest is testing]])
   (:import [java.net URI]
@@ -116,6 +117,24 @@
     (is (nil? (:metrics (first (:nodes before)))))
     (is (number? (get-in after [:nodes 0 :metrics :utilization])))))
 
+(deftest graph-projection-carries-optional-wall-clock-settings
+  (let [graph (gui/graph-data
+               (assoc test-model
+                      :start-time "2026-07-20T13:00:00Z"
+                      :display-time-zone "America/Chicago"
+                      :time-unit :minutes))]
+    (is (= "2026-07-20T13:00:00Z" (get-in graph [:simulation :startTime])))
+    (is (= "America/Chicago" (get-in graph [:simulation :displayTimeZone])))
+    (is (= "minutes" (get-in graph [:simulation :timeUnit])))))
+
+(deftest browser-assets-contain-playback-and-topology-projection-hooks
+  (let [html (slurp (io/resource "public/index.html"))
+        javascript (slurp (io/resource "public/app.js"))]
+    (is (str/includes? html "simulation-scrubber"))
+    (is (str/includes? html "simulation-playback-time"))
+    (is (str/includes? javascript "setSimulationPlayhead"))
+    (is (str/includes? javascript "renderTopologySimulationFrame"))))
+
 (deftest server-exposes-model-and-solve-endpoints
   (let [{:keys [url stop]} (gui/start! test-model {:port 0})
         client (HttpClient/newHttpClient)
@@ -141,4 +160,96 @@
         (is (re-find #"utilization" (.body solve-response)))
         (is (= 200 (.statusCode edit-response)))
         (is (re-find #"\"servers\":2" (.body edit-response))))
+      (finally (stop)))))
+
+(deftest server-runs-and-retrieves-a-background-simulation
+  (let [{:keys [url stop]} (gui/start! test-model {:port 0})
+        client (HttpClient/newHttpClient)
+        start-request (-> (HttpRequest/newBuilder (URI/create (str url "/api/simulations")))
+                          (.header "Content-Type" "application/edn")
+                          (.POST (HttpRequest$BodyPublishers/ofString
+                                  "{:duration 0.5 :samplePeriod 0.1 :seed \"00000000000000000000000000000001\" :startTime \"2026-07-20T13:00:00Z\" :displayTimeZone \"America/Chicago\" :timeUnit \"seconds\"}"))
+                          (.build))]
+    (try
+      (let [start-response (.send client start-request (HttpResponse$BodyHandlers/ofString))
+            id (second (re-find #"\"id\":\"([^\"]+)\"" (.body start-response)))
+            body (loop [attempt 0]
+                   (let [request (-> (HttpRequest/newBuilder
+                                      (URI/create (str url "/api/simulations/" id)))
+                                     (.GET)
+                                     (.build))
+                         response (.send client request (HttpResponse$BodyHandlers/ofString))
+                         body (.body response)]
+                     (if (or (re-find #"\"status\":\"complete\"" body)
+                             (= attempt 100))
+                       body
+                       (do (Thread/sleep 10) (recur (inc attempt))))))]
+        (is (= 202 (.statusCode start-response)))
+        (is (string? id))
+        (is (re-find #"\"status\":\"complete\"" body))
+        (is (re-find #"\"method\":\"discrete-event-simulation\"" body))
+        (is (re-find #"\"startTime\":\"2026-07-20T13:00:00Z\"" body))
+        (is (re-find #"\"displayTimeZone\":\"America/Chicago\"" body))
+        (is (re-find #"\"series\":\[" body)))
+      (finally (stop)))))
+
+(deftest simulation-conflicts-and-failures-retain-the-last-completed-result
+  (let [think-curve (fn [time]
+                      (Thread/sleep 50)
+                      (if (> time 0.2) -1.0 0.1))
+        model (-> test-model
+                  (assoc :duration 0.1 :sample-period 0.1)
+                  (assoc-in [:classes 0 :simulation :think-time]
+                            {:distribution :deterministic :value think-curve}))
+        {:keys [url stop]} (gui/start! model {:port 0})
+        client (HttpClient/newHttpClient)
+        post (fn [body]
+               (.send client
+                      (-> (HttpRequest/newBuilder (URI/create (str url "/api/simulations")))
+                          (.header "Content-Type" "application/edn")
+                          (.POST (HttpRequest$BodyPublishers/ofString body))
+                          (.build))
+                      (HttpResponse$BodyHandlers/ofString)))
+        poll (fn [id terminal]
+               (loop [attempt 0]
+                 (let [response
+                       (.send client
+                              (-> (HttpRequest/newBuilder
+                                   (URI/create (str url "/api/simulations/" id)))
+                                  (.GET)
+                                  (.build))
+                              (HttpResponse$BodyHandlers/ofString))
+                       body (.body response)]
+                   (if (or (re-find terminal body) (= attempt 150))
+                     body
+                     (do (Thread/sleep 10) (recur (inc attempt)))))))]
+    (try
+      (let [first (post "{:duration 0.1 :samplePeriod 0.1 :seed \"00000000000000000000000000000001\"}")
+            first-id (second (re-find #"\"id\":\"([^\"]+)\"" (.body first)))
+            conflict (post "{:duration 0.1 :samplePeriod 0.1}")
+            completed (poll first-id #"\"status\":\"complete\"")
+            second-response (post "{:duration 2.0 :samplePeriod 0.1 :seed \"00000000000000000000000000000002\"}")
+            second-id (second (re-find #"\"id\":\"([^\"]+)\"" (.body second-response)))
+            cancel-response
+            (.send client
+                   (-> (HttpRequest/newBuilder
+                        (URI/create (str url "/api/simulations/" second-id)))
+                       (.DELETE)
+                       (.build))
+                   (HttpResponse$BodyHandlers/ofString))
+            cancelled (poll second-id #"\"status\":\"cancelled\"")
+            third-response (post "{:duration 2.0 :samplePeriod 0.1 :seed \"00000000000000000000000000000003\"}")
+            third-id (second (re-find #"\"id\":\"([^\"]+)\"" (.body third-response)))
+            failed (poll third-id #"\"status\":\"failed\"")]
+        (is (= 202 (.statusCode first)))
+        (is (= 409 (.statusCode conflict)))
+        (is (re-find #"\"status\":\"complete\"" completed))
+        (is (= 202 (.statusCode second-response)))
+        (is (= 202 (.statusCode cancel-response)))
+        (is (re-find #"\"status\":\"cancelled\"" cancelled))
+        (is (re-find #"00000000000000000000000000000001" cancelled))
+        (is (= 202 (.statusCode third-response)))
+        (is (re-find #"\"status\":\"failed\"" failed))
+        (is (re-find #"\"result\":\{" failed))
+        (is (re-find #"00000000000000000000000000000001" failed)))
       (finally (stop)))))

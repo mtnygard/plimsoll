@@ -6,14 +6,15 @@
   (:import [java.io StringReader]))
 
 (def minimal-model
-  {:cljpdq/schema-version 1
+  {:cljpdq/schema-version 2
    :id :minimal
    :resources [{:id :cpu}]
    :classes [{:id :requests :type :open :arrival-rate 2.0
+              :route [:cpu]
               :demands {:cpu 0.1}}]})
 
 (deftest published-schema-is-readable-and-versioned
-  (let [schema (-> "cljpdq/model-schema-v1.edn" io/resource slurp edn/read-string)]
+  (let [schema (-> "cljpdq/model-schema-v2.edn" io/resource slurp edn/read-string)]
     (is (= :cljpdq/model (:schema schema)))
     (is (= model/schema-version (:schema-version schema)))))
 
@@ -25,9 +26,11 @@
 
 (deftest validation-errors-have-stable-paths-and-codes
   (let [result (model/prepare-model
-                {:id :broken
+                {:cljpdq/schema-version 2
+                 :id :broken
                  :resources [{:id :cpu :servers 0}]
                  :classes [{:id :requests :type :open :arrival-rate -1
+                            :route [:missing]
                             :demands {:missing {:visits -2}}}]})
         errors (set (map (juxt :path :code) (:errors result)))]
     (is (false? (:valid? result)))
@@ -51,15 +54,16 @@
                     (= :field-not-allowed (:code %)))
               (:errors closed-result)))))
 
-(deftest msc-shape-is-validated-before-solving
+(deftest msc-shape-is-valid-for-simulation-even-when-analytic-shape-is-unsupported
   (let [result (model/prepare-model
-                {:id :bad-msc
+                {:cljpdq/schema-version 2
+                 :id :general-msc
                  :resources [{:id :threads :kind :msc :servers 4}
                              {:id :database}]
                  :classes [{:id :users :type :closed :customers 4
-                            :demands {:threads 0.1}}]})]
-    (is (false? (:valid? result)))
-    (is (some #(= :unsupported-msc-shape (:code %)) (:errors result)))))
+                            :route [:threads :database]
+                            :demands {:threads 0.1 :database 0.05}}]})]
+    (is (:valid? result))))
 
 (deftest schema-version-is-checked
   (let [result (model/prepare-model
@@ -69,12 +73,14 @@
 
 (deftest sanity-warnings-cover-unused-and-display-only-structure
   (let [result (model/prepare-model
-                {:id :warnings
+                {:cljpdq/schema-version 2
+                 :id :warnings
                  :resources [{:id :entry} {:id :unused} {:id :left} {:id :right}]
                  :edges [{:source :entry :target :left :class-id :requests}
                          {:source :entry :target :right :class-id :requests}
                          {:source :left :target :right :class-id :unknown}]
                  :classes [{:id :requests :type :open :arrival-rate 1.0
+                            :route [:entry :left :right]
                             :demands {:entry 0.1 :left 0.1 :right 0.1}}]})
         codes (set (map :code (:warnings result)))]
     (is (:valid? result))

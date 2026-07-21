@@ -1,9 +1,13 @@
 {:paths ["src" "examples" "resources"]
+ :deps {org.apache.commons/commons-rng-client-api {:mvn/version "1.7"}
+        org.apache.commons/commons-rng-simple {:mvn/version "1.7"}
+        org.apache.commons/commons-rng-sampling {:mvn/version "1.7"}}
  :aliases
   {:test {:extra-paths ["test"]
          :main-opts ["-m" "cljpdq.test-runner"]}
   :gui {:main-opts ["-m" "cljpdq.gui"]}
   :solve {:main-opts ["-m" "cljpdq.runner"]}
+  :simulate {:main-opts ["-m" "cljpdq.simulation-runner"]}
   :build {:deps {io.github.clojure/tools.build {:mvn/version "0.10.10"}}
           :ns-default build}
   :acceptance {:extra-paths ["test"]

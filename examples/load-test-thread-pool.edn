@@ -3,7 +3,10 @@
 ;; user waits 250 milliseconds before sending its next request.
 ;;
 ;; This is the exact PDQ MSC/FESC scope: one closed class and one MSC resource.
-{:id :load-test-thread-pool
+{:cljpdq/schema-version 2
+ :id :load-test-thread-pool
+ :duration 120.0
+ :sample-period 1.0
 
  :resources
  [{:id :application-threads :kind :msc :servers 12}]
@@ -13,6 +16,6 @@
    :type :closed
    :customers 30
    :think-time 0.250
+   :route [:application-threads]
    :demands
    {:application-threads 0.080}}]}
-

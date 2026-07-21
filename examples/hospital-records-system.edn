@@ -5,7 +5,10 @@
 ;;
 ;; A model containing both open and closed workloads uses the mixed
 ;; open/closed approximation.
-{:id :hospital-records-system
+{:cljpdq/schema-version 2
+ :id :hospital-records-system
+ :duration 300.0
+ :sample-period 5.0
 
  :resources
  [{:id :records-application}
@@ -17,6 +20,7 @@
    :type :open
    :entry :records-application
    :arrival-rate 12.0
+   :route [:records-application :patient-database]
    :demands
    {:records-application 0.010
     :patient-database 0.015}}
@@ -26,6 +30,7 @@
    :entry :records-application
    :customers 15
    :think-time 45.0
+   :route [:records-application :patient-database :insurance-service]
    :demands
    {:records-application 0.020
     :patient-database 0.030

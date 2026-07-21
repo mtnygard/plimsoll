@@ -14,6 +14,8 @@ LLM agents should start with the compact
 [Agent Quickstart](docs/agent-quickstart.md), then use the headless `:solve`
 command for structured validation and results.
 
+![cljpdq browser workbench showing a solved checkout platform queueing network](docs/images/cljpdq-gui.png)
+
 ## Quick Start: Solve an EDN Model
 
 Running from source requires a Java runtime and the Clojure CLI. From the
@@ -42,12 +44,14 @@ solve. SLA results are shown per workload as met or missed.
 A minimal model file looks like this:
 
 ```clojure
-{:id :minimal-web-service
+{:cljpdq/schema-version 2
+ :id :minimal-web-service
  :resources [{:id :cpu}]
  :classes [{:id :requests
             :type :open
             :arrival-rate 20.0
             :response-time-sla 0.100
+            :route [:cpu]
             :demands {:cpu 0.010}}]}
 ```
 
@@ -215,8 +219,27 @@ errors, sanity warnings, and acceptance predicates such as
 `--max-utilization-per-server 0.85`.
 
 See the [Agent Quickstart](docs/agent-quickstart.md) for the concise execution
-contract and `resources/cljpdq/model-schema-v1.edn` for the versioned
+contract and `resources/cljpdq/model-schema-v2.edn` for the versioned
 machine-readable model schema.
+
+## Simulate Changing Demand
+
+Schema-v2 models can describe time-varying arrival, service, visit, capacity,
+population, think-time, and SLA behavior. Run the discrete-event simulator and
+replay it with the recorded 128-bit seed:
+
+```sh
+clojure -M:simulate --model examples/checkout-platform.edn --duration 300 --sample-period 1
+clojure -M:simulate --model examples/checkout-platform.edn --format csv --output metrics.csv
+clojure -M:simulate --model examples/checkout-platform.edn --format png --output dashboard.png
+```
+
+The browser workbench runs simulations in the background and displays six
+synchronized, zoomable metric panels. A play/pause scrubber drives the shared
+chart cursor and topology metrics. Optional `:start-time`,
+`:display-time-zone`, and `:time-unit` fields add wall-clock labels while the
+engine continues to use relative time. See [Writing cljpdq Model Files](docs/model-files.md#time-varying-simulation-inputs)
+for curve, distribution, route, and run-setting syntax.
 
 ## GUI Topology
 

@@ -15,7 +15,10 @@ const state = {
   solvedParameters: null,
   dirty: false,
   editingNodeId: null,
-  lastData: null
+  lastData: null,
+  simulation: { jobId: null, result: null, range: null, hoverTime: null,
+    playhead: 0, playing: false, playbackFrame: null, lastPlaybackAt: null,
+    hidden: new Map(), drag: null, pollTimer: null }
 };
 const $ = (selector) => document.querySelector(selector);
 const palette = ['#166a52', '#b77a29', '#526d89', '#8b5b91', '#b84d42'];
@@ -102,13 +105,14 @@ function renderParameterEditor() {
 
 function renderNode(node) {
   const unavailable = node.saturated ? '∞' : '—';
-  const metrics = node.metrics ? `
+  const values = node.metrics || {};
+  const metrics = `
     <div class="metrics">
-      <div class="metric"><span>Utilization</span><strong>${utilization(node.metrics.utilization, node.servers)}</strong></div>
-      <div class="metric"><span>Queue length</span><strong>${node.metrics.queueLength == null ? unavailable : metric(node.metrics.queueLength)}</strong></div>
-      <div class="metric"><span>Residence</span><strong>${node.metrics.residenceTime == null ? unavailable : duration(node.metrics.residenceTime)}</strong></div>
-      <div class="metric"><span>Per server</span><strong>${utilization(node.metrics.utilizationPerServer, 1)}</strong></div>
-    </div>` : '<p class="empty-metrics">Run the solver to populate<br>station metrics.</p>';
+      <div class="metric"><span>Utilization</span><strong>${utilization(values.utilization, node.servers)}</strong></div>
+      <div class="metric"><span>Queue length</span><strong>${values.queueLength == null ? unavailable : metric(values.queueLength)}</strong></div>
+      <div class="metric"><span>Residence</span><strong>${values.residenceTime == null ? unavailable : duration(values.residenceTime)}</strong></div>
+      <div class="metric"><span>Per server</span><strong>${utilization(values.utilizationPerServer, 1)}</strong></div>
+    </div>`;
   return `<article class="node ${node.saturated ? 'saturated' : ''}" data-node-id="${node.id}" tabindex="0" title="Click to edit parameters">
     <div class="node-top"><div class="node-identity">${icon(node.serviceType)}<div><h3>${title(node.label)}</h3><div class="node-type">${node.serviceType} · ${node.kind}</div></div></div><div class="node-badges"><span class="server-badge">${node.servers}×</span></div></div>
     ${node.saturated ? '<div class="node-alert">Over capacity</div>' : ''}
@@ -123,10 +127,10 @@ function renderWorkload(workload) {
   const slaLabel = sla == null ? 'No SLA' : state.dirty ? 'Awaiting solve' : workload.slaMet === true ? 'SLA met' : workload.slaMet === false ? 'SLA missed' : 'Not solved';
   const slaDetail = sla == null ? '' : state.dirty ? duration(sla) : `${duration(workload.responseTime)} / ${duration(sla)}`;
   const workloadFacts = workload.workloadType === 'open'
-    ? `<div><span>Arrival rate</span><strong class="workload-primary">${metric(parameters?.arrivalRate ?? workload.arrivalRate)} / sec</strong></div>
-       <div><span>Response</span><strong>${duration(workload.responseTime)}</strong></div>`
-    : `<div><span>Population</span><strong class="workload-primary">${parameters?.customers ?? workload.customers} users</strong></div>
-       <div><span>Think time</span><strong class="workload-secondary">${duration(parameters?.thinkTime ?? workload.thinkTime)}</strong></div>`;
+    ? `<div><span class="workload-primary-label">Arrival rate</span><strong class="workload-primary">${metric(parameters?.arrivalRate ?? workload.arrivalRate)} / sec</strong></div>
+       <div><span class="workload-secondary-label">Response</span><strong class="workload-secondary">${duration(workload.responseTime)}</strong></div>`
+    : `<div><span class="workload-primary-label">Population</span><strong class="workload-primary">${parameters?.customers ?? workload.customers} users</strong></div>
+       <div><span class="workload-secondary-label">Think time</span><strong class="workload-secondary">${duration(parameters?.thinkTime ?? workload.thinkTime)}</strong></div>`;
   return `<article class="node workload-node workload-${workload.workloadType} sla-${slaClass}" data-node-id="${workload.id}" data-class-id="${workload.classId}" tabindex="0" title="Click to edit parameters" style="--workload-color:${color}">
     <div class="node-top"><div class="node-identity">${icon(workload.workloadType)}<div><h3>${title(workload.label)}</h3><div class="node-type">${workload.workloadType === 'open' ? 'Inbound arrivals' : 'Circulating population'}</div></div></div><span class="source-badge">Source</span></div>
     <div class="workload-facts">${workloadFacts}</div>
@@ -462,12 +466,22 @@ function render(data) {
   $('#station-count').textContent = data.nodes.length;
   $('#class-count').textContent = data.classes.length;
   $('#method').textContent = data.model.method ? title(data.model.method) : '—';
+  if (!state.simulation.result && data.simulation) {
+    $('#sim-duration').value = data.simulation.duration;
+    $('#sim-period').value = data.simulation.samplePeriod;
+    $('#sim-warmup').value = data.simulation.warmUp;
+    $('#sim-seed').value = data.simulation.seed || '';
+    $('#sim-start-time').value = data.simulation.startTime || '';
+    $('#sim-time-zone').value = data.simulation.displayTimeZone || '';
+    $('#sim-time-unit').value = data.simulation.timeUnit || 'seconds';
+  }
   $('#nodes').innerHTML = data.workloads.map(renderWorkload).join('') + data.nodes.map(renderNode).join('');
   $('#legend').innerHTML = data.classes.map(item => `<span class="legend-item"><i class="legend-line" style="background:${state.classColors.get(item.id)}"></i>${title(item.id)}</span>`).join('');
   renderParameterEditor();
   renderClasses(data.classes);
   updateDirtyState();
   scheduleLayout();
+  if (state.simulation.result) requestAnimationFrame(() => renderTopologySimulationFrame(state.simulation.playhead));
 }
 
 function setStatus(kind, label) {
@@ -661,6 +675,450 @@ graphElement.addEventListener('keydown', event => {
   }
 });
 
-window.addEventListener('resize', scheduleLayout);
+const simulationCanvases = [...document.querySelectorAll('.simulation-panel canvas')];
+const simulationPalette = ['#166a52', '#2563eb', '#d97706', '#be185d', '#7c3aed', '#0891b2', '#b84d42'];
+
+function setSimulationStatus(kind, label) {
+  $('#simulation-dot').className = `status-dot ${kind}`;
+  $('#simulation-status').textContent = label;
+}
+
+function simulationTimeline() {
+  return state.simulation.result?.timeline || {timeUnit: 'seconds', secondsPerUnit: 1};
+}
+
+function relativeTimeLabel(time) {
+  const unit = simulationTimeline().timeUnit || 'seconds';
+  return `t+${metric(time)} ${unit}`;
+}
+
+function simulationUnitSingular() {
+  return ({milliseconds: 'millisecond', seconds: 'second', minutes: 'minute', hours: 'hour'})[simulationTimeline().timeUnit] || 'second';
+}
+
+function simulationDuration(value) {
+  if (value === null || value === undefined) return '—';
+  const seconds = value * (simulationTimeline().secondsPerUnit || 1);
+  if (seconds < 1) return `${metric(seconds * 1000)} ms`;
+  if (seconds < 60) return `${metric(seconds)} s`;
+  if (seconds < 3600) return `${metric(seconds / 60)} min`;
+  return `${metric(seconds / 3600)} hr`;
+}
+
+function absoluteSimulationDate(time) {
+  const timeline = simulationTimeline();
+  if (!timeline.startTime) return null;
+  return new Date(Date.parse(timeline.startTime) + time * (timeline.secondsPerUnit || 1) * 1000);
+}
+
+function formatSimulationTime(time, compact = false) {
+  const date = absoluteSimulationDate(time);
+  if (!date) return compact ? `${metric(time)} ${simulationTimeline().timeUnit || 'seconds'}` : relativeTimeLabel(time);
+  const timeline = simulationTimeline();
+  try {
+    const formatted = new Intl.DateTimeFormat(undefined, compact
+      ? {timeZone: timeline.displayTimeZone || 'UTC', hour: 'numeric', minute: '2-digit', second: '2-digit'}
+      : {timeZone: timeline.displayTimeZone || 'UTC', dateStyle: 'medium', timeStyle: 'medium'}).format(date);
+    return compact ? formatted : `${formatted} · ${relativeTimeLabel(time)}`;
+  } catch (_) {
+    return `${date.toISOString()} · ${relativeTimeLabel(time)}`;
+  }
+}
+
+function selectedSimulationBucket(time = state.simulation.playhead) {
+  const series = state.simulation.result?.series || [];
+  if (!series.length) return null;
+  return series.find(bucket => time >= bucket.start && time < bucket.end) || series.at(-1);
+}
+
+function renderTopologySimulationFrame(time = state.simulation.playhead) {
+  const bucket = selectedSimulationBucket(time);
+  if (!bucket || !state.lastData) return;
+  const classValues = Object.values(bucket.classes || {}).map(value => value.throughput || 0);
+  const maximumThroughput = Math.max(1e-12, ...classValues);
+
+  state.lastData.nodes.forEach(node => {
+    const card = document.querySelector(`.node[data-node-id="${CSS.escape(node.id)}"]`);
+    const values = bucket.nodes?.[node.id];
+    if (!card || !values) return;
+    const fields = card.querySelectorAll('.metrics strong');
+    const labels = card.querySelectorAll('.metrics span');
+    if (fields.length >= 4) {
+      labels[0].textContent = 'Busy servers';
+      labels[1].textContent = 'Population';
+      labels[2].textContent = 'Residence';
+      labels[3].textContent = 'Capacity util.';
+      fields[0].textContent = metric(values.utilization);
+      fields[1].textContent = metric(values.queueLength);
+      fields[2].textContent = simulationDuration(values.residenceTime);
+      fields[3].textContent = utilization(values.utilizationPerServer, 1);
+    }
+    const heat = Math.min(.22, Math.max(0, values.utilizationPerServer || 0) * .22);
+    card.style.setProperty('--simulation-heat', heat);
+    card.classList.add('simulation-frame-active');
+  });
+
+  state.lastData.workloads.forEach(workload => {
+    const card = document.querySelector(`.node[data-node-id="${CSS.escape(workload.id)}"]`);
+    const values = bucket.classes?.[workload.classId];
+    if (!card || !values) return;
+    card.querySelector('.workload-primary-label').textContent = workload.workloadType === 'open' ? 'Throughput' : 'At resources';
+    card.querySelector('.workload-primary').textContent = workload.workloadType === 'open'
+      ? `${metric(values.throughput)} / ${simulationUnitSingular()}`
+      : metric(values.queueLength);
+    card.querySelector('.workload-secondary-label').textContent = 'Response';
+    card.querySelector('.workload-secondary').textContent = simulationDuration(values.responseTime);
+    const sla = card.querySelector('.workload-sla');
+    if (sla) {
+      sla.querySelector('strong').textContent = values.responseTimeSla == null ? 'No SLA' : values.slaMet ? 'SLA met' : 'SLA missed';
+      sla.querySelector('span').textContent = values.responseTimeSla == null ? '' : `${simulationDuration(values.responseTime)} / ${simulationDuration(values.responseTimeSla)}`;
+    }
+    const heat = Math.min(.18, Math.max(0, values.throughput || 0) / maximumThroughput * .18);
+    card.style.setProperty('--simulation-heat', heat);
+    card.classList.add('simulation-frame-active');
+  });
+}
+
+function setSimulationPlayhead(time, {render = true} = {}) {
+  const result = state.simulation.result;
+  if (!result) return;
+  state.simulation.playhead = Math.max(0, Math.min(result.duration, Number(time) || 0));
+  $('#simulation-scrubber').value = state.simulation.playhead;
+  $('#simulation-playback-time').textContent = formatSimulationTime(state.simulation.playhead);
+  if (render) {
+    renderSimulationCharts();
+    renderTopologySimulationFrame(state.simulation.playhead);
+  }
+}
+
+function pauseSimulationPlayback() {
+  state.simulation.playing = false;
+  state.simulation.lastPlaybackAt = null;
+  if (state.simulation.playbackFrame) cancelAnimationFrame(state.simulation.playbackFrame);
+  state.simulation.playbackFrame = null;
+  $('#simulation-play').textContent = 'Play';
+}
+
+function playbackUnitsPerSecond() {
+  const selected = $('#simulation-playback-rate').value;
+  if (selected === 'fit') return state.simulation.result.duration / 30;
+  return Number(selected) / (simulationTimeline().secondsPerUnit || 1);
+}
+
+function playbackTick(timestamp) {
+  if (!state.simulation.playing) return;
+  if (state.simulation.lastPlaybackAt == null) state.simulation.lastPlaybackAt = timestamp;
+  const elapsed = Math.max(0, timestamp - state.simulation.lastPlaybackAt) / 1000;
+  state.simulation.lastPlaybackAt = timestamp;
+  const next = state.simulation.playhead + elapsed * playbackUnitsPerSecond();
+  if (next >= state.simulation.result.duration) {
+    setSimulationPlayhead(state.simulation.result.duration);
+    pauseSimulationPlayback();
+    return;
+  }
+  setSimulationPlayhead(next);
+  state.simulation.playbackFrame = requestAnimationFrame(playbackTick);
+}
+
+function startSimulationPlayback() {
+  if (!state.simulation.result) return;
+  if (state.simulation.playhead >= state.simulation.result.duration) setSimulationPlayhead(0);
+  state.simulation.playing = true;
+  state.simulation.lastPlaybackAt = null;
+  $('#simulation-play').textContent = 'Pause';
+  state.simulation.playbackFrame = requestAnimationFrame(playbackTick);
+}
+
+function simulationSeries(scope, metric) {
+  const result = state.simulation.result;
+  if (!result) return new Map();
+  const ids = [...new Set(result.series.flatMap(bucket => Object.keys(bucket[scope] || {})))];
+  return new Map(ids.map(id => [id, result.series.map(bucket => ({
+    time: (bucket.start + bucket.end) / 2,
+    value: bucket[scope]?.[id]?.[metric]
+  }))]));
+}
+
+function hiddenSeries(scope, metric) {
+  const key = `${scope}:${metric}`;
+  if (!state.simulation.hidden.has(key)) state.simulation.hidden.set(key, new Set());
+  return state.simulation.hidden.get(key);
+}
+
+function chartGeometry(canvas) {
+  const dpr = window.devicePixelRatio || 1;
+  const width = Math.max(320, canvas.clientWidth);
+  const height = Math.max(180, canvas.clientHeight);
+  if (canvas.width !== Math.round(width * dpr) || canvas.height !== Math.round(height * dpr)) {
+    canvas.width = Math.round(width * dpr);
+    canvas.height = Math.round(height * dpr);
+  }
+  const context = canvas.getContext('2d');
+  context.setTransform(dpr, 0, 0, dpr, 0, 0);
+  return {context, width, height, left: 48, right: width - 14, top: 12, bottom: height - 29};
+}
+
+function drawSimulationChart(canvas) {
+  const result = state.simulation.result;
+  if (!result) return;
+  const {scope, metric} = canvas.dataset;
+  const allSeries = simulationSeries(scope, metric);
+  const hidden = hiddenSeries(scope, metric);
+  const [rangeStart, rangeEnd] = state.simulation.range || [0, result.duration];
+  const {context: ctx, width, height, left, right, top, bottom} = chartGeometry(canvas);
+  ctx.clearRect(0, 0, width, height);
+  ctx.fillStyle = '#fff'; ctx.fillRect(0, 0, width, height);
+  const visibleValues = [...allSeries.entries()]
+    .filter(([id]) => !hidden.has(id))
+    .flatMap(([, points]) => points.filter(p => p.time >= rangeStart && p.time <= rangeEnd && Number.isFinite(p.value)).map(p => p.value));
+  const maximum = Math.max(1e-12, ...visibleValues);
+  ctx.strokeStyle = '#dce2df'; ctx.lineWidth = 1;
+  ctx.fillStyle = '#64748b'; ctx.font = '10px ui-monospace, monospace';
+  for (let index = 0; index < 5; index += 1) {
+    const y = top + (index / 4) * (bottom - top);
+    ctx.beginPath(); ctx.moveTo(left, y); ctx.lineTo(right, y); ctx.stroke();
+    const value = maximum * (1 - index / 4);
+    ctx.fillText(metric === 'utilizationPerServer' ? `${metricFormat(value * 100, 1)}%` : metricFormat(value), 3, y + 3);
+  }
+  ctx.fillText(formatSimulationTime(rangeStart, true), left, height - 8);
+  const endLabel = formatSimulationTime(rangeEnd, true);
+  ctx.fillText(endLabel, right - ctx.measureText(endLabel).width, height - 8);
+  const xFor = time => left + ((time - rangeStart) / Math.max(rangeEnd - rangeStart, 1e-12)) * (right - left);
+  const yFor = value => bottom - (value / maximum) * (bottom - top);
+  [...allSeries.entries()].forEach(([id, points], index) => {
+    if (hidden.has(id)) return;
+    ctx.strokeStyle = simulationPalette[index % simulationPalette.length];
+    ctx.lineWidth = 2; ctx.beginPath();
+    let started = false;
+    points.forEach(point => {
+      if (point.time < rangeStart || point.time > rangeEnd || !Number.isFinite(point.value)) return;
+      const x = xFor(point.time), y = yFor(point.value);
+      if (!started) { ctx.moveTo(x, y); started = true; } else ctx.lineTo(x, y);
+    });
+    if (started) ctx.stroke();
+  });
+  const cursor = state.simulation.hoverTime ?? state.simulation.playhead;
+  if (cursor != null && cursor >= rangeStart && cursor <= rangeEnd) {
+    const x = xFor(cursor);
+    ctx.strokeStyle = '#334155'; ctx.lineWidth = 1; ctx.setLineDash([4, 3]);
+    ctx.beginPath(); ctx.moveTo(x, top); ctx.lineTo(x, bottom); ctx.stroke(); ctx.setLineDash([]);
+  }
+  const legend = canvas.parentElement.querySelector('.chart-legend');
+  legend.innerHTML = [...allSeries.keys()].map((id, index) =>
+    `<button type="button" data-series-id="${id}" data-scope="${scope}" data-metric="${metric}" class="${hidden.has(id) ? 'hidden-series' : ''}" style="--series-color:${simulationPalette[index % simulationPalette.length]}">${title(id)}</button>`
+  ).join('');
+}
+
+function renderSimulationCharts() {
+  simulationCanvases.forEach(drawSimulationChart);
+}
+
+function nearestSimulationBucket(time) {
+  const series = state.simulation.result?.series || [];
+  return series.reduce((best, bucket) => {
+    const center = (bucket.start + bucket.end) / 2;
+    return !best || Math.abs(center - time) < Math.abs((best.start + best.end) / 2 - time) ? bucket : best;
+  }, null);
+}
+
+function showSimulationTooltip(canvas, event, time) {
+  const bucket = nearestSimulationBucket(time);
+  if (!bucket) return;
+  const {scope, metric} = canvas.dataset;
+  const hidden = hiddenSeries(scope, metric);
+  const rows = Object.entries(bucket[scope] || {})
+    .filter(([id]) => !hidden.has(id))
+    .map(([id, values]) => `<div>${title(id)}: ${values[metric] == null ? '—' : metricFormat(values[metric])}</div>`)
+    .join('');
+  const tooltip = $('#simulation-tooltip');
+  tooltip.innerHTML = `<strong>${formatSimulationTime(bucket.start)} – ${formatSimulationTime(bucket.end)}</strong>${rows}`;
+  tooltip.style.left = `${Math.min(event.clientX + 14, window.innerWidth - 310)}px`;
+  tooltip.style.top = `${Math.min(event.clientY + 14, window.innerHeight - 170)}px`;
+  tooltip.hidden = false;
+}
+
+function chartTimeAt(canvas, clientX) {
+  const rect = canvas.getBoundingClientRect();
+  const left = 48, right = rect.width - 14;
+  const fraction = Math.max(0, Math.min(1, (clientX - rect.left - left) / (right - left)));
+  const [start, end] = state.simulation.range;
+  return start + fraction * (end - start);
+}
+
+simulationCanvases.forEach(canvas => {
+  canvas.addEventListener('pointermove', event => {
+    if (!state.simulation.result) return;
+    const time = chartTimeAt(canvas, event.clientX);
+    state.simulation.hoverTime = time;
+    renderSimulationCharts();
+    renderTopologySimulationFrame(time);
+    showSimulationTooltip(canvas, event, time);
+  });
+  canvas.addEventListener('pointerleave', () => {
+    if (!state.simulation.drag) state.simulation.hoverTime = null;
+    $('#simulation-tooltip').hidden = true;
+    renderSimulationCharts();
+    renderTopologySimulationFrame(state.simulation.playhead);
+  });
+  canvas.addEventListener('pointerdown', event => {
+    if (!state.simulation.result || event.button !== 0) return;
+    canvas.setPointerCapture(event.pointerId);
+    state.simulation.drag = {canvas, pointerId: event.pointerId, startX: event.clientX,
+      startTime: chartTimeAt(canvas, event.clientX), range: [...state.simulation.range], pan: event.shiftKey};
+  });
+  canvas.addEventListener('pointerup', event => {
+    const drag = state.simulation.drag;
+    if (!drag || drag.pointerId !== event.pointerId) return;
+    const endTime = chartTimeAt(canvas, event.clientX);
+    const duration = state.simulation.result.duration;
+    if (drag.pan) {
+      const delta = drag.startTime - endTime;
+      const width = drag.range[1] - drag.range[0];
+      const start = Math.max(0, Math.min(duration - width, drag.range[0] + delta));
+      state.simulation.range = [start, start + width];
+    } else if (Math.abs(event.clientX - drag.startX) > 8) {
+      state.simulation.range = [Math.min(drag.startTime, endTime), Math.max(drag.startTime, endTime)];
+    }
+    state.simulation.drag = null;
+    renderSimulationCharts();
+  });
+  canvas.addEventListener('wheel', event => {
+    if (!state.simulation.result) return;
+    event.preventDefault();
+    const [start, end] = state.simulation.range;
+    const anchor = chartTimeAt(canvas, event.clientX);
+    const factor = Math.exp(event.deltaY * .0015);
+    const width = Math.min(state.simulation.result.duration, Math.max(state.simulation.result.samplePeriod, (end - start) * factor));
+    const ratio = (anchor - start) / (end - start);
+    let nextStart = anchor - ratio * width;
+    nextStart = Math.max(0, Math.min(state.simulation.result.duration - width, nextStart));
+    state.simulation.range = [nextStart, nextStart + width];
+    renderSimulationCharts();
+  }, {passive: false});
+});
+
+$('#simulation-dashboard').addEventListener('click', event => {
+  const button = event.target.closest('button[data-series-id]');
+  if (!button) return;
+  const hidden = hiddenSeries(button.dataset.scope, button.dataset.metric);
+  const ids = [...simulationSeries(button.dataset.scope, button.dataset.metric).keys()];
+  if (event.altKey) {
+    hidden.clear(); ids.filter(id => id !== button.dataset.seriesId).forEach(id => hidden.add(id));
+  } else if (hidden.has(button.dataset.seriesId)) hidden.delete(button.dataset.seriesId);
+  else hidden.add(button.dataset.seriesId);
+  renderSimulationCharts();
+});
+
+async function pollSimulation() {
+  if (!state.simulation.jobId) return;
+  try {
+    const response = await fetch(`/api/simulations/${state.simulation.jobId}`);
+    const job = await response.json();
+    if (!response.ok) throw new Error(job.error || 'Could not read simulation status');
+    $('#simulation-progress').value = job.progress || 0;
+    if (job.status === 'running') {
+      setSimulationStatus('running', `Simulating · ${Math.round((job.progress || 0) * 100)}%`);
+      state.simulation.pollTimer = setTimeout(pollSimulation, 250);
+      return;
+    }
+    $('#run-simulation').disabled = false;
+    $('#cancel-simulation').disabled = true;
+    if (job.status === 'complete') {
+      pauseSimulationPlayback();
+      state.simulation.result = job.result;
+      state.simulation.range = [0, job.result.duration];
+      state.simulation.hoverTime = null;
+      state.simulation.hidden.clear();
+      $('#simulation-dashboard').hidden = false;
+      $('#simulation-playback').hidden = false;
+      $('#simulation-scrubber').min = 0;
+      $('#simulation-scrubber').max = job.result.duration;
+      $('#simulation-scrubber').step = Math.max(job.result.samplePeriod / 10, 1e-9);
+      $('#simulation-seed-label').textContent = `seed ${job.result.rng.seed}`;
+      $('#simulation-progress').value = 1;
+      $('#replay-simulation').disabled = false;
+      $('#reset-time-range').disabled = false;
+      setSimulationStatus('success', 'Simulation complete');
+      setSimulationPlayhead(0);
+    } else setSimulationStatus(job.status === 'cancelled' ? 'warning' : 'error', job.error || title(job.status));
+  } catch (error) {
+    $('#run-simulation').disabled = false; $('#cancel-simulation').disabled = true;
+    setSimulationStatus('error', error.message);
+  }
+}
+
+async function runSimulation() {
+  const duration = $('#sim-duration').valueAsNumber;
+  const samplePeriod = $('#sim-period').valueAsNumber;
+  const warmUp = $('#sim-warmup').valueAsNumber;
+  const seed = $('#sim-seed').value.trim();
+  const startTime = $('#sim-start-time').value.trim();
+  const displayTimeZone = $('#sim-time-zone').value.trim();
+  const timeUnit = $('#sim-time-unit').value;
+  let validZone = true;
+  try { if (displayTimeZone) new Intl.DateTimeFormat('en', {timeZone: displayTimeZone}); }
+  catch (_) { validZone = false; }
+  const validStart = !startTime || (/([zZ]|[+-]\d\d:\d\d)$/.test(startTime) && Number.isFinite(Date.parse(startTime)));
+  if (!(duration > 0) || !(samplePeriod > 0) || samplePeriod > duration || !(warmUp >= 0) ||
+      (seed && !/^[0-9a-fA-F]{32}$/.test(seed)) || !validStart || !validZone) {
+    setSimulationStatus('error', 'Check duration, bucket, warm-up, seed, start time, and time zone'); return;
+  }
+  pauseSimulationPlayback();
+  $('#run-simulation').disabled = true; $('#cancel-simulation').disabled = false;
+  $('#simulation-progress').value = 0; setSimulationStatus('running', 'Starting simulation…');
+  try {
+    const response = await fetch('/api/simulations', {
+      method: 'POST', headers: {'Content-Type': 'application/edn; charset=utf-8'},
+      body: encodeEdn({duration, samplePeriod, warmUp, seed: seed || null,
+        startTime: startTime || null, displayTimeZone: displayTimeZone || null, timeUnit})
+    });
+    const job = await response.json();
+    if (!response.ok) throw new Error(job.error || 'Could not start simulation');
+    state.simulation.jobId = job.id;
+    pollSimulation();
+  } catch (error) {
+    $('#run-simulation').disabled = false; $('#cancel-simulation').disabled = true;
+    setSimulationStatus('error', error.message);
+  }
+}
+
+$('#run-simulation').addEventListener('click', runSimulation);
+$('#cancel-simulation').addEventListener('click', async () => {
+  pauseSimulationPlayback();
+  if (state.simulation.jobId) await fetch(`/api/simulations/${state.simulation.jobId}`, {method: 'DELETE'});
+});
+$('#replay-simulation').addEventListener('click', () => {
+  $('#sim-seed').value = state.simulation.result?.rng.seed || '';
+  runSimulation();
+});
+$('#reset-time-range').addEventListener('click', () => {
+  if (!state.simulation.result) return;
+  state.simulation.range = [0, state.simulation.result.duration]; renderSimulationCharts();
+});
+
+$('#simulation-scrubber').addEventListener('input', event => {
+  setSimulationPlayhead(event.target.valueAsNumber);
+});
+
+$('#simulation-play').addEventListener('click', () => {
+  if (state.simulation.playing) pauseSimulationPlayback();
+  else startSimulationPlayback();
+});
+
+function stepSimulationBucket(direction) {
+  const series = state.simulation.result?.series || [];
+  if (!series.length) return;
+  pauseSimulationPlayback();
+  const current = selectedSimulationBucket();
+  const index = Math.max(0, series.indexOf(current));
+  const next = series[Math.max(0, Math.min(series.length - 1, index + direction))];
+  setSimulationPlayhead(next.start);
+}
+
+$('#simulation-step-back').addEventListener('click', () => stepSimulationBucket(-1));
+$('#simulation-step-forward').addEventListener('click', () => stepSimulationBucket(1));
+
+window.addEventListener('resize', () => { scheduleLayout(); renderSimulationCharts(); });
 new ResizeObserver(scheduleLayout).observe($('#graph'));
+new ResizeObserver(renderSimulationCharts).observe($('#simulation-dashboard'));
 loadModel();

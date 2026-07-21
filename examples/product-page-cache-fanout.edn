@@ -11,7 +11,10 @@
 ;; Note: visits correctly contribute load to every queue. The current analytic
 ;; solver adds residence times, so the reported end-to-end response time is a
 ;; conservative sum rather than the maximum latency of parallel branches.
-{:id :product-page-cache-and-fanout
+{:cljpdq/schema-version 2
+ :id :product-page-cache-and-fanout
+ :duration 120.0
+ :sample-period 1.0
 
  :resources
  [{:id :edge-cache :servers 8}
@@ -51,6 +54,7 @@
    :type :open
    :arrival-rate 400.0
    :response-time-sla 0.005
+   :route [:edge-cache]
    :demands
    {:edge-cache {:visits 1.0
                  :service-time 0.0004}}}
@@ -61,6 +65,8 @@
    ;; Intentionally tighter than the baseline result so the GUI demonstrates
    ;; its SLA-missed state immediately after a solve.
    :response-time-sla 0.015
+   :route [:edge-cache :web-api :catalog-service :pricing-service
+           :inventory-service :recommendation-shards]
    :demands
    {:edge-cache {:visits 1.0
                  :service-time 0.0004}

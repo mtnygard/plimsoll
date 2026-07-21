@@ -4,7 +4,10 @@
 ;; Wi-Fi transmission is modeled as a delay because it does not have a queue.
 ;;
 ;; This fixed-user model uses exact closed multiclass MVA.
-{:id :warehouse-handhelds
+{:cljpdq/schema-version 2
+ :id :warehouse-handhelds
+ :duration 120.0
+ :sample-period 1.0
 
  :resources
  [{:id :warehouse-api}
@@ -16,6 +19,7 @@
    :type :closed
    :customers 8
    :think-time 5.0
+   :route [:warehouse-api :inventory-database :wifi]
    :demands
    {:warehouse-api 0.040
     :inventory-database 0.080
@@ -25,7 +29,7 @@
    :type :closed
    :customers 3
    :think-time 0.0
+   :route [:warehouse-api :inventory-database]
    :demands
    {:warehouse-api {:visits 2.0 :service-time 0.030}
     :inventory-database {:visits 1.0 :service-time 0.100}}}]}
-

@@ -1,7 +1,7 @@
 # cljpdq Agent Instructions
 
 For model-authoring tasks, read `docs/agent-quickstart.md` first. Use
-`resources/cljpdq/model-schema-v1.edn` as the field-level contract; do not infer
+`resources/cljpdq/model-schema-v2.edn` as the field-level contract; do not infer
 model keys from UI code.
 
 Preferred workflow:
@@ -16,4 +16,3 @@ Preferred workflow:
 
 Keep stdout from the solve runner machine-readable. Send diagnostics to stderr.
 Do not treat GUI `:edges` or class `:entry` as analytic routing inputs.
-

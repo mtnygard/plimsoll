@@ -6,7 +6,7 @@
 
 - [Agent quickstart](docs/agent-quickstart.md): compact model, command, output,
   evaluation order, predicates, and exit codes.
-- [Machine-readable model schema](resources/cljpdq/model-schema-v1.edn): versioned
+- [Machine-readable model schema](resources/cljpdq/model-schema-v2.edn): versioned
   fields, types, defaults, references, and solver constraints.
 
 ## Deeper references
@@ -18,4 +18,3 @@
 Preferred agent command:
 
 clojure -M:solve --model MODEL.edn --format json --view summary
-

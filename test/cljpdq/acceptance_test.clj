@@ -1,14 +1,17 @@
 (ns cljpdq.acceptance-test
   (:require [cljpdq.acceptance :as acceptance]
+            [cljpdq.model :as model]
             [clojure.test :refer [deftest is]]))
 
 (deftest compares-numerical-leaves
   (let [example {:id :smoke
-                 :model {:id :mm1
+                 :model {:cljpdq/schema-version 2
+                         :id :mm1
                          :resources [{:id :cpu :servers 1 :kind :queue}]
                          :classes [{:id :web
                                     :type :open
                                     :arrival-rate 2.0
+                                    :route [:cpu]
                                     :demands {:cpu 0.1}}]}
                  :expected {:classes {:web {:throughput 2.0
                                              :response-time 0.125}}
@@ -19,11 +22,13 @@
 
 (deftest reports-mismatches
   (let [example {:id :bad-mm1
-                 :model {:id :mm1
+                 :model {:cljpdq/schema-version 2
+                         :id :mm1
                          :resources [{:id :cpu :servers 1 :kind :queue}]
                          :classes [{:id :web
                                     :type :open
                                     :arrival-rate 2.0
+                                    :route [:cpu]
                                     :demands {:cpu 0.1}}]}
                  :expected {:classes {:web {:throughput 3.0}}}
                  :tolerance {:absolute 1.0e-9 :relative 1.0e-9}}
@@ -53,3 +58,9 @@
     (is (= 1 (count (:classes db))))
     (is (= 2 (count (:resources disk))))
     (is (= 2 (count (:classes disk))))))
+
+(deftest literal-catalog-models-use-the-schema-v2-contract
+  (let [catalog (acceptance/read-catalog "test/fixtures/pdq_catalog.edn")
+        literal-models (keep :model (:examples catalog))]
+    (is (seq literal-models))
+    (is (every? #(-> % model/prepare-model :valid?) literal-models))))

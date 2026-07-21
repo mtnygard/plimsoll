@@ -1,10 +1,14 @@
 (ns cljpdq.model
   "Versioned model parsing, normalization, and structured validation."
   (:require [cljpdq.core :as pdq]
+            [cljpdq.curve :as curve]
+            [cljpdq.distribution :as distribution]
+            [cljpdq.random :as random]
+            [cljpdq.timeline :as timeline]
             [clojure.edn :as edn]
             [clojure.java.io :as io]))
 
-(def schema-version 1)
+(def schema-version 2)
 
 (defn- issue [path code message]
   {:path (vec path) :code code :message message})
@@ -22,7 +26,72 @@
   (or (keyword? value) (symbol? value) (string? value)))
 
 (defn- duplicate-values [values]
-  (->> values frequencies (keep (fn [[value count]] (when (> count 1) value)))))
+    (->> values frequencies (keep (fn [[value count]] (when (> count 1) value)))))
+
+(defn- curve-errors [value path {:keys [minimum positive integer stepwise]}]
+  (try
+    (when (and stepwise (not (curve/stepwise? value)))
+      (throw (ex-info "Discrete simulation inputs require a constant or stepwise curve" {})))
+    (let [compiled (curve/compile value)
+          times (distinct (cons 0.0 (curve/change-times compiled)))]
+      (vec
+       (mapcat
+        (fn [time]
+          (let [v (curve/eval-at compiled time)]
+            (concat
+             (when (and (some? minimum) (< v minimum))
+               [(issue path :curve-out-of-range (str "Curve value must be at least " minimum))])
+             (when (and positive (not (pos? v)))
+               [(issue path :curve-out-of-range "Curve value must be positive")])
+             (when (and integer (not (== v (Math/floor v))))
+               [(issue path :curve-not-integral "Curve values must be integers")]))))
+        times)))
+    (catch Exception error
+      [(issue path :invalid-curve (.getMessage error))])))
+
+(defn- distribution-errors [value path context]
+  (try
+    (let [compiled (distribution/compile-distribution value context)]
+      (doseq [time (distinct (cons 0.0 (distribution/change-times compiled)))]
+        (distribution/validate-at! compiled time)))
+    []
+    (catch Exception error
+      [(issue path :invalid-distribution (.getMessage error))])))
+
+(defn- validate-simulation-run [value]
+  (vec
+   (concat
+    (when (contains? value :duration)
+      (when-not (positive-number? (:duration value))
+        [(issue [:duration] :invalid-duration ":duration must be positive and finite")]))
+    (when (contains? value :sample-period)
+      (when-not (positive-number? (:sample-period value))
+        [(issue [:sample-period] :invalid-sample-period
+                ":sample-period must be positive and finite")]))
+    (when (and (positive-number? (:duration value))
+               (positive-number? (:sample-period value))
+               (> (:sample-period value) (:duration value)))
+      [(issue [:sample-period] :sample-period-exceeds-duration
+              ":sample-period cannot exceed :duration")])
+    (when (contains? value :warm-up)
+      (when-not (non-negative-number? (:warm-up value))
+        [(issue [:warm-up] :invalid-warm-up ":warm-up must be non-negative and finite")]))
+    (when (contains? value :seed)
+      (try (random/normalize-seed (:seed value)) []
+           (catch Exception error
+             [(issue [:seed] :invalid-seed (.getMessage error))])))
+    (when (contains? value :start-time)
+      (try (timeline/normalize-start-time (:start-time value)) []
+           (catch Exception error
+             [(issue [:start-time] :invalid-start-time (.getMessage error))])))
+    (when (contains? value :display-time-zone)
+      (try (timeline/normalize-zone (:display-time-zone value)) []
+           (catch Exception error
+             [(issue [:display-time-zone] :invalid-time-zone (.getMessage error))])))
+    (when (contains? value :time-unit)
+      (try (timeline/normalize-unit (:time-unit value)) []
+           (catch Exception error
+             [(issue [:time-unit] :invalid-time-unit (.getMessage error))]))))))
 
 (defn- required-errors [value path fields description]
   (for [field fields
@@ -48,7 +117,15 @@
         (when (and (contains? resource :kind)
                    (not (#{:queue :delay :msc} (:kind resource))))
           [(issue (conj path :kind) :invalid-resource-kind
-                  ":kind must be :queue, :delay, or :msc")]))))))
+                  ":kind must be :queue, :delay, or :msc")])
+        (when (contains? resource :simulation)
+          (let [simulation (:simulation resource)]
+            (if-not (map? simulation)
+              [(issue (conj path :simulation) :wrong-type ":simulation must be a map")]
+              (when (contains? simulation :servers)
+                (curve-errors (:servers simulation)
+                              (conj path :simulation :servers)
+                              {:minimum 0.0 :integer true :stepwise true}))))))))))
 
 (defn- validate-demand [class-index resource-id entry]
   (let [path [:classes class-index :demands resource-id]]
@@ -68,7 +145,20 @@
         (when (and (contains? entry :visits)
                    (not (non-negative-number? (:visits entry))))
           [(issue (conj path :visits) :invalid-visits
-                  ":visits must be non-negative and finite")])))
+                  ":visits must be non-negative and finite")])
+        (when (contains? entry :simulation)
+          (let [simulation (:simulation entry)]
+            (if-not (map? simulation)
+              [(issue (conj path :simulation) :wrong-type ":simulation must be a map")]
+              (concat
+               (when (contains? simulation :visits)
+                 (curve-errors (:visits simulation)
+                               (conj path :simulation :visits)
+                               {:minimum 0.0}))
+               (when (contains? simulation :service-time)
+                 (distribution-errors (:service-time simulation)
+                                      (conj path :simulation :service-time)
+                                      :duration))))))))
 
       :else
       [(issue path :invalid-demand
@@ -79,19 +169,36 @@
     (if-not (map? class)
       [(issue path :wrong-type "Every class must be a map")]
       (let [class-type (:type class)
-            demands (:demands class)]
+            demands (:demands class)
+            route (:route class)]
         (vec
          (concat
-          (required-errors class path [:id :type :demands] "Class")
+          (required-errors class path [:id :type :demands :route] "Class")
           (when (and (contains? class :id) (not (identifier? (:id class))))
             [(issue (conj path :id) :invalid-identifier
                     "Class :id must be a keyword, symbol, or string")])
-          (when (and (contains? class :type)
-                     (not (#{:open :closed} class-type)))
-            [(issue (conj path :type) :invalid-class-type
-                    ":type must be :open or :closed")])
+          (when (and (contains? class :type) (not (#{:open :closed} class-type)))
+            [(issue (conj path :type) :invalid-class-type ":type must be :open or :closed")])
           (when (and (contains? class :demands) (not (map? demands)))
             [(issue (conj path :demands) :wrong-type ":demands must be a map")])
+          (when (contains? class :route)
+            (cond
+              (not (vector? route))
+              [(issue (conj path :route) :wrong-type ":route must be a vector")]
+              (empty? route)
+              [(issue (conj path :route) :empty-route ":route must not be empty")]
+              :else
+              (concat
+               (for [[route-index resource-id] (map-indexed vector route)
+                     :when (not (contains? resource-ids resource-id))]
+                 (issue (conj path :route route-index) :unknown-resource
+                        "Route step names an unknown resource"))
+               (when-not (= (count route) (count (distinct route)))
+                 [(issue (conj path :route) :duplicate-route-resource
+                         "Each route resource must appear exactly once")])
+               (when (and (map? demands) (not= (set route) (set (keys demands))))
+                 [(issue (conj path :route) :route-demand-mismatch
+                         "Route resources must exactly match demand resources")]))))
           (when (= class-type :open)
             (concat
              (required-errors class path [:arrival-rate] "Open class")
@@ -99,12 +206,10 @@
                         (not (non-negative-number? (:arrival-rate class))))
                [(issue (conj path :arrival-rate) :invalid-arrival-rate
                        ":arrival-rate must be non-negative and finite")])
-             (when (contains? class :customers)
-               [(issue (conj path :customers) :field-not-allowed
-                       "Open classes do not use :customers")])
-             (when (contains? class :think-time)
-               [(issue (conj path :think-time) :field-not-allowed
-                       "Open classes do not use :think-time")])))
+             (for [field [:customers :think-time]
+                   :when (contains? class field)]
+               (issue (conj path field) :field-not-allowed
+                      (str "Open classes do not use " field)))))
           (when (= class-type :closed)
             (concat
              (required-errors class path [:customers] "Closed class")
@@ -128,8 +233,7 @@
             (mapcat (fn [[resource-id entry]]
                       (concat
                        (when-not (contains? resource-ids resource-id)
-                         [(issue (conj path :demands resource-id)
-                                 :unknown-resource
+                         [(issue (conj path :demands resource-id) :unknown-resource
                                  "Demand references an unknown resource")])
                        (validate-demand index resource-id entry)))
                     demands))
@@ -139,11 +243,41 @@
                [(issue (conj path :entry) :invalid-identifier
                        ":entry must be a keyword, symbol, or string")])
              (when-not (contains? resource-ids (:entry class))
-               [(issue (conj path :entry) :unknown-resource
-                       ":entry must name a resource")])
+               [(issue (conj path :entry) :unknown-resource ":entry must name a resource")])
              (when (and (map? demands) (not (contains? demands (:entry class))))
                [(issue (conj path :entry) :entry-without-demand
-                       ":entry must also appear in the class demand map")])))))))))
+                       ":entry must also appear in the class demand map")])))
+          (when (contains? class :simulation)
+            (let [simulation (:simulation class)]
+              (if-not (map? simulation)
+                [(issue (conj path :simulation) :wrong-type ":simulation must be a map")]
+                (concat
+                 (when (contains? simulation :response-time-sla)
+                   (curve-errors (:response-time-sla simulation)
+                                 (conj path :simulation :response-time-sla)
+                                 {:positive true}))
+                 (if (= class-type :open)
+                   (concat
+                    (when (contains? simulation :interarrival)
+                      (distribution-errors (:interarrival simulation)
+                                           (conj path :simulation :interarrival)
+                                           :interarrival))
+                    (for [field [:customers :think-time]
+                          :when (contains? simulation field)]
+                      (issue (conj path :simulation field) :field-not-allowed
+                             (str field " is only valid for closed classes"))))
+                   (concat
+                    (when (contains? simulation :customers)
+                      (curve-errors (:customers simulation)
+                                    (conj path :simulation :customers)
+                                    {:minimum 0.0 :integer true :stepwise true}))
+                    (when (contains? simulation :think-time)
+                      (distribution-errors (:think-time simulation)
+                                           (conj path :simulation :think-time)
+                                           :duration))
+                    (when (contains? simulation :interarrival)
+                      [(issue (conj path :simulation :interarrival) :field-not-allowed
+                              ":interarrival is only valid for open classes")])))))))))))))
 
 (defn- validate-edge [index edge resource-ids]
   (let [path [:edges index]]
@@ -180,7 +314,7 @@
           resource-ids (set (keep #(when (map? %) (:id %)) resource-maps))]
       (vec
        (concat
-        (required-errors value [] [:id :resources :classes] "Model")
+        (required-errors value [] [:cljpdq/schema-version :id :resources :classes] "Model")
         (when (and (contains? value :id) (not (identifier? (:id value))))
           [(issue [:id] :invalid-identifier
                   "Model :id must be a keyword, symbol, or string")])
@@ -210,21 +344,8 @@
           [(issue [:edges] :wrong-type ":edges must be a vector or list")])
         (when (sequential? (:edges value))
           (mapcat (fn [[index edge]] (validate-edge index edge resource-ids))
-                  (map-indexed vector (:edges value)))))))))
-
-(defn- msc-errors [value]
-  (when (map? value)
-    (let [resources (filter map? (if (sequential? (:resources value))
-                                   (:resources value) []))
-          classes (filter map? (if (sequential? (:classes value))
-                                 (:classes value) []))
-          msc-resources (filter #(= :msc (:kind %)) resources)]
-      (when (and (seq msc-resources)
-                 (not (and (= 1 (count resources))
-                           (= 1 (count classes))
-                           (= :closed (:type (first classes))))))
-        [(issue [:resources] :unsupported-msc-shape
-                ":msc requires exactly one resource and one closed class")]))))
+                  (map-indexed vector (:edges value))))
+        (validate-simulation-run value))))))
 
 (defn- model-warnings [value]
   (if-not (map? value)
@@ -264,7 +385,7 @@
 (defn validate-model
   "Return {:valid? :errors :warnings} for an unnormalized model value."
   [value]
-  (let [errors (vec (concat (structural-errors value) (msc-errors value)))]
+  (let [errors (vec (structural-errors value))]
     {:valid? (empty? errors)
      :errors errors
      :warnings (model-warnings value)}))

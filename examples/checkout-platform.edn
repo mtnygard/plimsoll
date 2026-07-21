@@ -1,4 +1,7 @@
-{:id :checkout-platform
+{:cljpdq/schema-version 2
+ :id :checkout-platform
+ :duration 120.0
+ :sample-period 1.0
  :resources [{:id :api-gateway}
              {:id :application :servers 4}
              {:id :database}
@@ -7,6 +10,7 @@
             :type :open
             :arrival-rate 35.0
             :response-time-sla 0.025
+            :route [:api-gateway :application :database :network]
             :demands {:api-gateway 0.002
                       :application {:visits 2.0 :service-time 0.004}
                       :database {:visits 0.4 :service-time 0.012}

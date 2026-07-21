@@ -28,11 +28,13 @@ test/fixtures/pdq_catalog.edn
             :pdq-version "7.0.0"}
    :tolerance {:absolute 1.0e-6
                :relative 1.0e-6}
-   :model {:id :example-id
+   :model {:cljpdq/schema-version 2
+           :id :example-id
            :resources [{:id :cpu :servers 1 :kind :queue}]
            :classes [{:id :work
                       :type :open
                       :arrival-rate 1.0
+                      :route [:cpu]
                       :demands {:cpu 0.1}}]}
    :expected {:classes {:work {:throughput 1.0
                                :response-time 0.111111}}

@@ -26,12 +26,13 @@ clojure -M:solve --model model.edn --format json --view summary --require-stable
 ## Minimal Valid Model
 
 ```clojure
-{:cljpdq/schema-version 1
+{:cljpdq/schema-version 2
  :id :api-service
  :resources [{:id :cpu}]
  :classes [{:id :requests
             :type :open
             :arrival-rate 20.0
+            :route [:cpu]
             :demands {:cpu 0.010}}]}
 ```
 
@@ -45,11 +46,18 @@ Top level:
 
 | Key | Required | Value |
 | --- | --- | --- |
-| `:cljpdq/schema-version` | no | `1`; recommended for generated models |
+| `:cljpdq/schema-version` | yes | `2` |
 | `:id` | yes | unique model identifier, preferably a keyword |
 | `:resources` | yes | non-empty vector of resource maps |
 | `:classes` | yes | non-empty vector of workload maps |
 | `:edges` | no | GUI-only topology; never affects solving |
+| `:duration` | simulation | positive simulation horizon |
+| `:sample-period` | simulation | positive metric bucket width |
+| `:warm-up` | no | non-negative unrecorded warm-up |
+| `:seed` | no | 32 hexadecimal characters |
+| `:start-time` | no | ISO-8601 instant with offset for playback/export labels |
+| `:display-time-zone` | no | IANA time zone for civil-time display |
+| `:time-unit` | no | `:milliseconds`, `:seconds`, `:minutes`, or `:hours`; default `:seconds` |
 
 Resource:
 
@@ -66,6 +74,7 @@ Class fields shared by open and closed workloads:
 | `:id` | yes | unique identifier |
 | `:type` | yes | `:open` or `:closed` |
 | `:demands` | yes | map from resource ID to demand entry |
+| `:route` | yes | ordered vector containing every demanded resource once |
 | `:entry` | no | GUI-only entry resource; must occur in `:demands` |
 | `:response-time-sla` | no | positive target in the model's time unit |
 
@@ -126,7 +135,7 @@ Token-efficient summary output:
 
 ```json
 {
-  "schemaVersion": 1,
+  "schemaVersion": 2,
   "valid": true,
   "model": "api-service",
   "method": "open-queueing-network",
@@ -203,6 +212,26 @@ Exit codes:
 
 An unstable solve exits `0` unless `--require-stable` is present.
 
+## Simulation
+
+Run a time-varying discrete-event simulation with the model's run settings or
+CLI overrides:
+
+```sh
+clojure -M:simulate --model model.edn --duration 300 --sample-period 1 --format json
+clojure -M:simulate --model model.edn --format csv --output metrics.csv
+clojure -M:simulate --model model.edn --format png --output dashboard.png
+clojure -M:simulate --model model.edn --start-time 2026-07-20T13:00:00Z --display-time-zone America/Chicago --time-unit seconds
+```
+
+The result records a 128-bit hexadecimal seed. Pass that seed with `--seed` to
+replay the exact run under the same simulation engine version. Random values
+come from Apache Commons RNG 1.7's `XO_RO_SHI_RO_128_PP`; the result records
+the provider, library version, and engine version.
+
+Optional `:start-time`, `:display-time-zone`, and `:time-unit` fields map
+relative buckets to wall-clock labels without changing simulation ordering.
+
 ## Correction Loop
 
 When unstable or over the utilization limit:
@@ -222,7 +251,7 @@ When approximate but exactness is required:
 
 ## Canonical References
 
-- Machine-readable schema: [`../resources/cljpdq/model-schema-v1.edn`](../resources/cljpdq/model-schema-v1.edn)
+- Machine-readable schema: [`../resources/cljpdq/model-schema-v2.edn`](../resources/cljpdq/model-schema-v2.edn)
 - Full model guide: [`model-files.md`](model-files.md)
 - Domain examples: [`../examples`](../examples)
 - Core solver behavior: [`../src/cljpdq/core.clj`](../src/cljpdq/core.clj)

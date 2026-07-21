@@ -99,6 +99,8 @@
               (pdq/add-class (pdq/create-open :work 2.0 {}))
               (pdq/set-demand :server :work 1.0))
         s (pdq/solve m)]
+    (is (= 2 (:cljpdq/schema-version m)))
+    (is (= [:server] (get-in m [:classes 0 :route])))
     (is (:stable? s))
     (is (= 1 (pdq/get-nodes-count s)))
     (is (= 1 (pdq/get-streams-count s)))

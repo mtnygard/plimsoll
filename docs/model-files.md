@@ -18,12 +18,13 @@ This model sends 20 requests per second to one CPU. Each request requires
 10 milliseconds (`0.010` seconds) of CPU service:
 
 ```clojure
-{:cljpdq/schema-version 1
+{:cljpdq/schema-version 2
  :id :minimal-web-service
  :resources [{:id :cpu}]
  :classes [{:id :requests
             :type :open
             :arrival-rate 20.0
+            :route [:cpu]
             :demands {:cpu 0.010}}]}
 ```
 
@@ -64,11 +65,18 @@ factor of 1,000.
 
 | Key | Required | Value | Meaning |
 | --- | --- | --- | --- |
-| `:cljpdq/schema-version` | no | `1` | Version of the model-file contract. Recommended for generated models. |
+| `:cljpdq/schema-version` | yes | `2` | Version of the model-file contract. |
 | `:id` | yes | identifier | Name of the model. Keywords are recommended. |
 | `:resources` | yes | vector or list of maps | Service resources in the network. At least one is required. |
 | `:classes` | yes | vector or list of maps | Open and/or closed workload classes. At least one is required. |
 | `:edges` | no | vector or list of maps | Explicit GUI topology. Edges never affect the analytic solve. |
+| `:duration` | simulation | positive number | Simulation horizon. |
+| `:sample-period` | simulation | positive number | Width of metric buckets. |
+| `:warm-up` | no | non-negative number | Unrecorded initialization interval. |
+| `:seed` | no | 32 hexadecimal characters | Reproducible native RNG seed. |
+| `:start-time` | no | ISO-8601 instant with offset | Wall-clock origin for playback and exports. |
+| `:display-time-zone` | no | IANA time-zone name | Civil-time zone used for human-readable labels. |
+| `:time-unit` | no | `:milliseconds`, `:seconds`, `:minutes`, or `:hours` | Unit for every numeric simulation time; defaults to `:seconds`. |
 
 The resource order matters only when the GUI infers a drawing. The solver uses
 the demands in each workload class and does not route work by resource order or
@@ -107,6 +115,7 @@ Every class has these keys:
 | `:id` | yes | unique identifier | Name of the workload class. |
 | `:type` | yes | `:open` or `:closed` | Whether work arrives externally or circulates with a fixed population. |
 | `:demands` | yes | map | Resource IDs mapped to demand entries. |
+| `:route` | yes | vector | Simulation order, containing every demanded resource once. |
 | `:entry` | no | resource ID | First displayed station for this workload's source node. It must also appear in `:demands`. |
 
 Class IDs must be unique. A class participates only in resources named by its
@@ -123,6 +132,7 @@ An open class has an externally specified arrival rate:
 {:id :api-requests
  :type :open
  :arrival-rate 35.0
+ :route [:gateway :application]
  :demands {:gateway 0.002
            :application {:visits 2.0 :service-time 0.004}}}
 ```
@@ -144,6 +154,7 @@ A closed class has a fixed circulating population:
  :type :closed
  :customers 50
  :think-time 3.0
+ :route [:cpu :database]
  :demands {:cpu 0.020
            :database 0.050}}
 ```
@@ -218,6 +229,84 @@ transaction.
 The numeric form is convenient when total demand is known. Use the map form
 when visit rate matters, particularly for open multiserver nodes and fan-out.
 Omit a resource from a class's demand map when that class does no work there.
+
+## Time-Varying Simulation Inputs
+
+Simulation uses the scalar analytic fields as defaults and reads optional
+overrides from `:simulation` maps. Every class's `:route` defines the order in
+which a transaction reaches its demanded resources.
+
+```clojure
+{:cljpdq/schema-version 2
+ :id :daily-spike
+ :duration 300.0
+ :sample-period 1.0
+ :warm-up 30.0
+ :start-time "2026-07-20T13:00:00Z"
+ :display-time-zone "America/Chicago"
+ :time-unit :seconds
+ :resources
+ [{:id :application
+   :servers 4
+   :simulation
+   {:servers {:curve :keyframes
+              :interpolation :step
+              :points [[0 4] [180 2] [240 4]]}}}]
+ :classes
+ [{:id :requests
+   :type :open
+   :arrival-rate 20.0
+   :route [:application]
+   :simulation
+   {:interarrival
+    {:distribution :exponential
+     :rate {:curve :keyframes
+            :points [[0 20] [60 20] [90 80] [180 25]]}}}
+   :demands
+   {:application
+    {:visits 1.0
+     :service-time 0.010
+     :simulation
+     {:service-time {:distribution :lognormal
+                     :mean 0.010
+                     :stddev 0.004}}}}}]}
+```
+
+Curve values may be finite numbers, keyframes with `:linear` or `:step`
+interpolation, sine or pulse forms, or `:compose` forms using `:add`,
+`:subtract`, `:multiply`, `:divide`, `:min`, `:max`, or `:clamp`. Server and
+closed-customer curves must be stepwise and integral.
+
+Supported distributions are `:deterministic` (`:value`), `:exponential`
+(`:rate` or `:mean`), `:uniform` (`:min` and `:max`), and `:normal` or
+`:lognormal` (`:mean` and `:stddev`). Distribution parameters may themselves
+be curves.
+
+At a route step, fractional visits are treated as expected visits: the
+simulator performs the integral number of visits and samples one additional
+visit using the fractional remainder. Open workloads leave after their route;
+closed workloads sample think time and begin the route again.
+
+Run from the CLI with `clojure -M:simulate`. JSON and EDN are written to
+stdout by default; CSV and PNG require `--output`. If no seed is supplied, the
+simulator generates and records a 32-character hexadecimal seed for replay.
+Timeline fields can be overridden with `--start-time`,
+`--display-time-zone`, and `--time-unit`.
+Seeds initialize Apache Commons RNG 1.7's `XO_RO_SHI_RO_128_PP` provider;
+cljpdq does not implement its own pseudorandom generator. Results record the
+provider, library version, and simulation-engine version. Exact replay is
+guaranteed for identical model and run inputs under that recorded engine
+version.
+
+Simulation time remains relative internally. When `:start-time` is present,
+exports derive each bucket's absolute start and end by adding its relative time
+to that instant using `:time-unit`. `:display-time-zone` changes presentation
+labels but not event ordering. Warm-up remains outside the displayed timeline.
+
+The browser dashboard includes a play/pause scrubber. Selecting a bucket moves
+the shared chart crosshair and projects that bucket's interval-average resource
+and workload metrics onto the topology. Instantaneous state and animated route
+transitions are intentionally deferred; see [the backlog](backlog.md).
 
 ## Display Edges
 

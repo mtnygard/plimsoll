@@ -27,33 +27,37 @@
 
 (def templates
   {"open"
-   {:cljpdq/schema-version 1
+   {:cljpdq/schema-version 2
     :id :open-service
     :resources [{:id :cpu}]
-    :classes [{:id :requests :type :open :arrival-rate 20.0
+    :classes [{:id :requests :type :open :arrival-rate 20.0 :route [:cpu]
                :demands {:cpu 0.010}}]}
 
    "closed"
-   {:cljpdq/schema-version 1
+   {:cljpdq/schema-version 2
     :id :interactive-system
     :resources [{:id :application} {:id :database}]
     :classes [{:id :users :type :closed :customers 20 :think-time 5.0
+               :route [:application :database]
                :demands {:application 0.020 :database 0.040}}]}
 
    "mixed"
-   {:cljpdq/schema-version 1
+   {:cljpdq/schema-version 2
     :id :mixed-system
     :resources [{:id :application}]
     :classes [{:id :external-requests :type :open :arrival-rate 10.0
+               :route [:application]
                :demands {:application 0.010}}
               {:id :interactive-users :type :closed :customers 10 :think-time 5.0
+               :route [:application]
                :demands {:application 0.020}}]}
 
    "msc"
-   {:cljpdq/schema-version 1
+   {:cljpdq/schema-version 2
     :id :thread-pool
     :resources [{:id :threads :kind :msc :servers 8}]
     :classes [{:id :virtual-users :type :closed :customers 20 :think-time 0.250
+               :route [:threads]
                :demands {:threads 0.080}}]}})
 
 (defn- parse-number [option value]
@@ -303,7 +307,7 @@
   "Project a model and solution into the stable machine-output contract."
   ([model solution view] (solution-view model solution view [] {:passed true :failures []}))
   ([model solution view warnings checks]
-  (cond-> {:schemaVersion 1
+  (cond-> {:schemaVersion 2
            :valid true
            :model (identifier (:id model))
            :method (identifier (:method solution))
@@ -331,7 +335,7 @@
   (if (some #(= ["--format" "edn"] %) (partition 2 1 args)) :edn :json))
 
 (defn- validation-output [result]
-  {:schemaVersion 1
+  {:schemaVersion 2
    :valid (boolean (:valid? result))
    :model (some-> result :model :id identifier)
    :errors (vec (:errors result))
@@ -348,7 +352,7 @@
     (catch Exception error
       {:exit-code 3
        :output (render format
-                       {:schemaVersion 1
+                       {:schemaVersion 2
                         :valid true
                         :solved false
                         :errors [{:path [] :code :solver-error
@@ -385,7 +389,7 @@
      (catch Exception error
        (let [data (ex-data error)
              format (requested-format args)
-             output {:schemaVersion 1
+             output {:schemaVersion 2
                      :valid false
                      :errors [{:path []
                                :code (identifier (or (:code data) :invalid-input))

@@ -4,6 +4,7 @@
             [cljpdq.gui-test]
             [cljpdq.model-test]
             [cljpdq.runner-test]
+            [cljpdq.simulation-test]
             [clojure.test :as test]))
 
 (defn -main [& _]
@@ -11,6 +12,7 @@
                                              'cljpdq.gui-test
                                              'cljpdq.model-test
                                              'cljpdq.runner-test
+                                             'cljpdq.simulation-test
                                              'cljpdq.acceptance-test)]
     (when (pos? (+ fail error))
       (System/exit 1))))

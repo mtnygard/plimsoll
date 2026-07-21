@@ -12,11 +12,13 @@
             :pdq-version "7.0.0"
             :model "Single server single open queue"}
    :tolerance {:absolute 1.0e-6 :relative 1.0e-6}
-   :model {:id :pdq-demo-mm1
+   :model {:cljpdq/schema-version 2
+           :id :pdq-demo-mm1
            :resources [{:id :Cashier :servers 1 :kind :queue}]
            :classes [{:id :Customers
                       :type :open
                       :arrival-rate 75.0
+                      :route [:Cashier]
                       :demands {:Cashier 0.01}}]}
    :expected {:classes {:Customers {:throughput 75.0
                                     :response-time 0.04
@@ -36,12 +38,14 @@
             :pdq-version "7.0.0"
             :model "Single server single closed queue"}
    :tolerance {:absolute 1.0e-6 :relative 1.0e-6}
-   :model {:id :pdq-demo-mm1n
+   :model {:cljpdq/schema-version 2
+           :id :pdq-demo-mm1n
            :resources [{:id :CPU :servers 1 :kind :queue}]
            :classes [{:id :compile
                       :type :closed
                       :customers 100
                       :think-time 300.0
+                      :route [:CPU]
                       :demands {:CPU 0.63}}]}
    :expected {:classes {:compile {:throughput 0.33245315287694555
                                   :response-time 0.7942596863085922
@@ -61,11 +65,13 @@
             :pdq-version "7.0.0"
             :model "Multiserver single open queue"}
    :tolerance {:absolute 1.0e-6 :relative 1.0e-6}
-   :model {:id :pdq-demo-mmm
+   :model {:cljpdq/schema-version 2
+           :id :pdq-demo-mmm
            :resources [{:id :server :servers 3 :kind :queue}]
            :classes [{:id :work
                       :type :open
                       :arrival-rate 2.0
+                      :route [:server]
                       :demands {:server 1.0}}]}
    :expected {:classes {:work {:throughput 2.0
                                :response-time 1.4444444444444444
@@ -85,11 +91,13 @@
             :pdq-version "7.0.0"
             :model "Simple M/M/4 model"}
    :tolerance {:absolute 1.0e-6 :relative 1.0e-6}
-   :model {:id :pdq-demo-spamcan
+   :model {:cljpdq/schema-version 2
+           :id :pdq-demo-spamcan
            :resources [{:id :spamCan :servers 4 :kind :queue}]
            :classes [{:id :Email
                       :type :open
                       :arrival-rate 0.66
+                      :route [:spamCan]
                       :demands {:spamCan 6.0}}]}
    :expected {:classes {:Email {:throughput 0.66
                                 :response-time 152.6857764139729
@@ -110,17 +118,20 @@
             :model "Multiple open workloads in PDQ 7.0"
             :selected-output-note "multiwo.R prints selected WflowA outputs for comparison with QSP Example 7.2"}
    :tolerance {:absolute 1.0e-6 :relative 1.0e-6}
-   :model {:id :pdq-demo-multiwo
+   :model {:cljpdq/schema-version 2
+           :id :pdq-demo-multiwo
            :resources [{:id :CPU :servers 1 :kind :queue}
                        {:id :DSK :servers 1 :kind :queue}]
            :classes [{:id :WflowA
                       :type :open
                       :arrival-rate 0.15789473684210525
+                      :route [:CPU :DSK]
                       :demands {:CPU {:visits 10.0 :service-time 0.1}
                                 :DSK {:visits 9.0 :service-time 0.3333333333333333}}}
                      {:id :WflowB
                       :type :open
                       :arrival-rate 0.10526315789473684
+                      :route [:CPU :DSK]
                       :demands {:CPU {:visits 5.0 :service-time 0.4}
                                 :DSK {:visits 4.0 :service-time 1.0}}}]}
    :expected {:classes {:WflowA {:throughput 0.15789473684210525
@@ -158,12 +169,14 @@
             :pdq-version "7.0.0"
             :model "Two multiserver nodes in tandem"}
    :tolerance {:absolute 1.0e-6 :relative 1.0e-6}
-   :model {:id :pdq-demo-bookstore
+   :model {:cljpdq/schema-version 2
+           :id :pdq-demo-bookstore
            :resources [{:id :Browsing :servers 3000 :kind :queue}
                        {:id :Checkout :servers 4 :kind :queue}]
            :classes [{:id :Customers
                       :type :open
                       :arrival-rate 0.6666666666666666
+                      :route [:Browsing :Checkout]
                       :demands {:Browsing 45.0
                                 :Checkout 4.0}}]}
    :expected {:classes {:Customers {:throughput 0.6666666666666666
@@ -184,7 +197,8 @@
             :pdq-version "7.0.0"
             :model "Jackson network with feedback represented as visit-adjusted demands"}
    :tolerance {:absolute 1.0e-6 :relative 1.0e-6}
-   :model {:id :pdq-demo-passport
+   :model {:cljpdq/schema-version 2
+           :id :pdq-demo-passport
            :resources [{:id :Window1 :servers 1 :kind :queue}
                        {:id :Window2 :servers 1 :kind :queue}
                        {:id :Window3 :servers 1 :kind :queue}
@@ -192,6 +206,7 @@
            :classes [{:id :Applicant
                       :type :open
                       :arrival-rate 0.004166666666666667
+                      :route [:Window1 :Window2 :Window3 :Window4]
                       :demands {:Window1 20.0
                                 :Window2 226.53061224489795
                                 :Window3 232.6530612244898
@@ -218,7 +233,8 @@
             :pdq-version "7.0.0"
             :model "Closed 3-tier business application"}
    :tolerance {:absolute 1.0e-6 :relative 1.0e-6}
-   :model {:id :pdq-demo-ebiz
+   :model {:cljpdq/schema-version 2
+           :id :pdq-demo-ebiz
            :resources [{:id :WebServer :servers 1 :kind :queue}
                        {:id :AppServer :servers 1 :kind :queue}
                        {:id :DBMServer :servers 1 :kind :queue}
@@ -227,6 +243,7 @@
                       :type :closed
                       :customers 10
                       :think-time 0.0
+                      :route [:WebServer :AppServer :DBMServer :DummySvr]
                       :demands {:WebServer 0.0098
                                 :AppServer 0.0025
                                 :DBMServer 0.00072
@@ -253,7 +270,8 @@
             :pdq-version "7.0.0"
             :model "Closed HTTPd prefork model with one master and sixteen slave nodes"}
    :tolerance {:absolute 1.0e-6 :relative 1.0e-6}
-   :model {:id :pdq-demo-httpd
+   :model {:cljpdq/schema-version 2
+           :id :pdq-demo-httpd
            :resources [{:id :master :servers 1 :kind :queue}
                        {:id :slave1 :servers 1 :kind :queue}
                        {:id :slave2 :servers 1 :kind :queue}
@@ -275,6 +293,7 @@
                       :type :closed
                       :customers 5
                       :think-time 0.0
+                      :route [:master :slave1 :slave2 :slave3 :slave4 :slave5 :slave6 :slave7 :slave8 :slave9 :slave10 :slave11 :slave12 :slave13 :slave14 :slave15 :slave16]
                       :demands {:master 0.0109
                                 :slave1 0.000275
                                 :slave2 0.000275
@@ -311,7 +330,8 @@
             :pdq-version "7.0.0"
             :model "Multiple closed workloads from Arnold Allen Example 6.3.4"}
    :tolerance {:absolute 1.0e-6 :relative 1.0e-6}
-   :model {:id :pdq-demo-allen
+   :model {:cljpdq/schema-version 2
+           :id :pdq-demo-allen
            :resources [{:id :node1 :servers 1 :kind :queue}
                        {:id :node2 :servers 1 :kind :queue}
                        {:id :node3 :servers 1 :kind :queue}]
@@ -319,16 +339,19 @@
                       :type :closed
                       :customers 5
                       :think-time 20.0
+                      :route [:node1 :node2 :node3]
                       :demands {:node1 0.50 :node2 0.04 :node3 0.06}}
                      {:id :term2
                       :type :closed
                       :customers 10
                       :think-time 30.0
+                      :route [:node1 :node2 :node3]
                       :demands {:node1 0.40 :node2 0.20 :node3 0.30}}
                      {:id :batch
                       :type :closed
                       :customers 5
                       :think-time 0.0
+                      :route [:node1 :node2 :node3]
                       :demands {:node1 1.20 :node2 0.05 :node3 0.06}}]}
    :expected {:classes {:term1 {:throughput 0.209977208033132
                                 :response-time 3.81210821324502
@@ -353,12 +376,14 @@
             :model "MSC solver load point below thread capacity"
             :requests 10}
    :tolerance {:absolute 1.0e-6 :relative 1.0e-6}
-   :model {:id :pdq-demo-cloud-10
+   :model {:cljpdq/schema-version 2
+           :id :pdq-demo-cloud-10
            :resources [{:id :Threads :servers 300 :kind :msc}]
            :classes [{:id :Requests
                       :type :closed
                       :customers 10
                       :think-time 0.0
+                      :route [:Threads]
                       :demands {:Threads 0.444}}]}
    :expected {:classes {:Requests {:throughput 22.52252252252252
                                    :response-time 0.444
@@ -375,12 +400,14 @@
             :model "MSC solver load point just below thread capacity"
             :requests 290}
    :tolerance {:absolute 1.0e-6 :relative 1.0e-6}
-   :model {:id :pdq-demo-cloud-290
+   :model {:cljpdq/schema-version 2
+           :id :pdq-demo-cloud-290
            :resources [{:id :Threads :servers 300 :kind :msc}]
            :classes [{:id :Requests
                       :type :closed
                       :customers 290
                       :think-time 0.0
+                      :route [:Threads]
                       :demands {:Threads 0.444}}]}
    :expected {:classes {:Requests {:throughput 653.1531531531532
                                    :response-time 0.44399999999999995
@@ -397,12 +424,14 @@
             :model "MSC solver load point above thread capacity"
             :requests 310}
    :tolerance {:absolute 1.0e-6 :relative 1.0e-6}
-   :model {:id :pdq-demo-cloud-310
+   :model {:cljpdq/schema-version 2
+           :id :pdq-demo-cloud-310
            :resources [{:id :Threads :servers 300 :kind :msc}]
            :classes [{:id :Requests
                       :type :closed
                       :customers 310
                       :think-time 0.0
+                      :route [:Threads]
                       :demands {:Threads 0.444}}]}
    :expected {:classes {:Requests {:throughput 675.6756756756756
                                    :response-time 0.45880000000000004
@@ -419,12 +448,14 @@
             :model "MSC solver high-load point from cloud.R request sequence"
             :requests 490}
    :tolerance {:absolute 1.0e-6 :relative 1.0e-6}
-   :model {:id :pdq-demo-cloud-490
+   :model {:cljpdq/schema-version 2
+           :id :pdq-demo-cloud-490
            :resources [{:id :Threads :servers 300 :kind :msc}]
            :classes [{:id :Requests
                       :type :closed
                       :customers 490
                       :think-time 0.0
+                      :route [:Threads]
                       :demands {:Threads 0.444}}]}
    :expected {:classes {:Requests {:throughput 675.6756756756756
                                    :response-time 0.7252000000000001
