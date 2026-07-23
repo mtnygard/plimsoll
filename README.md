@@ -7,7 +7,8 @@ time, queue length, and utilization.
 
 You can use cljpdq in two ways:
 
-- Write a plain, data-only EDN model and inspect it in the browser GUI.
+- Run the standalone JAR with a plain, data-only EDN model and inspect it in
+  the browser GUI.
 - Build and solve models from Clojure code.
 
 LLM agents should start with the compact
@@ -16,13 +17,16 @@ command for structured validation and results.
 
 ![cljpdq browser workbench showing a solved checkout platform queueing network](docs/images/cljpdq-gui.png)
 
-## Quick Start: Solve an EDN Model
+## Quick Start: Run the Standalone JAR
 
-Running from source requires a Java runtime and the Clojure CLI. From the
-project directory, start the GUI with a supplied model:
+Install a Java runtime, then download `cljpdq-gui-standalone.jar` from the
+[latest GitHub release](https://github.com/mtnygard/cljpdq/releases/latest).
+The JAR is self-contained, so you do not need Clojure or a source checkout.
+
+Start the browser GUI with your model:
 
 ```sh
-clojure -M:gui --model examples/checkout-platform.edn
+java -jar cljpdq-gui-standalone.jar --model /path/to/model.edn
 ```
 
 Open <http://127.0.0.1:8080> and select **Run solve**. The graph shows service
@@ -59,8 +63,17 @@ With seconds as the time unit, this describes 20 requests per second and 10
 milliseconds of CPU demand per request. Save it as `model.edn` and run:
 
 ```sh
-clojure -M:gui --model model.edn
+java -jar cljpdq-gui-standalone.jar --model model.edn
 ```
+
+A positional model path and alternate port also work:
+
+```sh
+java -jar cljpdq-gui-standalone.jar model.edn --port 9090
+```
+
+Run with `--help` for all command-line options. The model path may be anywhere
+on the filesystem. EDN is read as data only; no Clojure code is evaluated.
 
 See **[Writing cljpdq Model Files](docs/model-files.md)** for the complete EDN
 structure, every supported key and default, units, demand notation, display
@@ -68,8 +81,8 @@ edges, solver selection, result fields, and modeling limitations.
 
 ## Choose an Example
 
-Each example is directly runnable by replacing the path in the quick-start
-command.
+Each example is directly runnable after downloading the repository or the
+individual model file and replacing the path in the quick-start command.
 
 | Example | Model shape | Solver result |
 | --- | --- | --- |
@@ -273,24 +286,6 @@ Applications can also serve an in-memory model:
 ;; Stop it later with ((:stop running)). Use port 0 for an available port.
 ```
 
-## Run the Standalone GUI
-
-The self-contained JAR includes Clojure and the browser assets. It requires
-only a Java runtime after it has been built:
-
-```sh
-java -jar cljpdq-gui-standalone.jar --model /path/to/model.edn
-```
-
-A positional model path and alternate port also work:
-
-```sh
-java -jar cljpdq-gui-standalone.jar /path/to/model.edn --port 9090
-```
-
-Run with `--help` for all command-line options. The model path may be anywhere
-on the filesystem. EDN is read as data only; no Clojure code is evaluated.
-
 ## Supported Models and Current Limits
 
 cljpdq currently supports:
@@ -324,11 +319,30 @@ clojure -M:test
 
 ### Build the standalone JAR
 
+Install a Java runtime and the
+[Clojure CLI](https://clojure.org/guides/install_clojure), then run this from
+the repository root:
+
 ```sh
 clojure -T:build uber
 ```
 
-The build writes `target/cljpdq-gui-standalone.jar`.
+The build starts from a clean `target` directory and writes
+`target/cljpdq-gui-standalone.jar`. Verify the executable JAR locally with:
+
+```sh
+java -jar target/cljpdq-gui-standalone.jar --help
+```
+
+### Release the standalone JAR
+
+Every push to `master` on
+[the public GitHub repository](https://github.com/mtnygard/cljpdq) runs the
+test suite, builds the standalone JAR, smoke-tests it, and creates a GitHub
+release for that commit. The release contains
+`cljpdq-gui-standalone.jar` and becomes the repository's latest release, so
+the download link in the quick start always points to the newest successful
+`master` build.
 
 ### Run numerical acceptance tests
 

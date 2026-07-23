@@ -1,0 +1,65 @@
+name: Release standalone JAR
+
+on:
+  push:
+    branches:
+      - master
+
+permissions:
+  contents: write
+
+concurrency:
+  group: release-master
+  cancel-in-progress: false
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check out source
+        uses: actions/checkout@v6
+
+      - name: Set up Java
+        uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: "21"
+
+      - name: Set up Clojure
+        uses: DeLaGuardo/setup-clojure@13.2
+        with:
+          cli: latest
+
+      - name: Run tests
+        shell: bash
+        run: |
+          set +e
+          output="$(clojure -M:test 2>&1)"
+          status=$?
+          printf '%s\n' "$output"
+          if (( status != 0 )); then
+            escaped="${output//'%'/'%25'}"
+            escaped="${escaped//$'\n'/'%0A'}"
+            escaped="${escaped//$'\r'/'%0D'}"
+            echo "::error title=Clojure test suite failed::$escaped"
+          fi
+          exit "$status"
+
+      - name: Build standalone JAR
+        run: clojure -T:build uber
+
+      - name: Smoke-test standalone JAR
+        run: java -jar target/cljpdq-gui-standalone.jar --help
+
+      - name: Create GitHub release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_TAG: master-${{ github.sha }}
+        run: >-
+          gh release create "$RELEASE_TAG"
+          target/cljpdq-gui-standalone.jar
+          --repo "$GITHUB_REPOSITORY"
+          --target "$GITHUB_SHA"
+          --title "cljpdq ${GITHUB_SHA::7}"
+          --generate-notes
+          --latest
