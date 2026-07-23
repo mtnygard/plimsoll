@@ -1,12 +1,14 @@
 (ns cljpdq.gui-test
   (:require [cljpdq.core :as pdq]
             [cljpdq.gui :as gui]
+            [cljpdq.simulation :as simulation]
             [clojure.java.io :as io]
             [clojure.string :as str]
             [clojure.test :refer [deftest is testing]])
   (:import [java.net URI]
            [java.net.http HttpClient HttpRequest HttpRequest$BodyPublishers
-            HttpResponse$BodyHandlers]))
+            HttpResponse$BodyHandlers]
+           [java.util.concurrent CountDownLatch TimeUnit]))
 
 (deftest external-edn-models-get-dsl-defaults
   (let [model (gui/read-model "examples/checkout-platform.edn")]
@@ -195,61 +197,77 @@
 
 (deftest simulation-conflicts-and-failures-retain-the-last-completed-result
   (let [think-curve (fn [time]
-                      (Thread/sleep 50)
                       (if (> time 0.2) -1.0 0.1))
         model (-> test-model
                   (assoc :duration 0.1 :sample-period 0.1)
                   (assoc-in [:classes 0 :simulation :think-time]
                             {:distribution :deterministic :value think-curve}))
-        {:keys [url stop]} (gui/start! model {:port 0})
-        client (HttpClient/newHttpClient)
-        post (fn [body]
-               (.send client
-                      (-> (HttpRequest/newBuilder (URI/create (str url "/api/simulations")))
-                          (.header "Content-Type" "application/edn")
-                          (.POST (HttpRequest$BodyPublishers/ofString body))
-                          (.build))
-                      (HttpResponse$BodyHandlers/ofString)))
-        poll (fn [id terminal]
-               (loop [attempt 0]
-                 (let [response
-                       (.send client
-                              (-> (HttpRequest/newBuilder
-                                   (URI/create (str url "/api/simulations/" id)))
-                                  (.GET)
-                                  (.build))
-                              (HttpResponse$BodyHandlers/ofString))
-                       body (.body response)]
-                   (if (or (re-find terminal body) (= attempt 150))
-                     body
-                     (do (Thread/sleep 10) (recur (inc attempt)))))))]
-    (try
-      (let [first (post "{:duration 0.1 :samplePeriod 0.1 :seed \"00000000000000000000000000000001\"}")
-            first-id (second (re-find #"\"id\":\"([^\"]+)\"" (.body first)))
-            conflict (post "{:duration 0.1 :samplePeriod 0.1}")
-            completed (poll first-id #"\"status\":\"complete\"")
-            second-response (post "{:duration 2.0 :samplePeriod 0.1 :seed \"00000000000000000000000000000002\"}")
-            second-id (second (re-find #"\"id\":\"([^\"]+)\"" (.body second-response)))
-            cancel-response
-            (.send client
-                   (-> (HttpRequest/newBuilder
-                        (URI/create (str url "/api/simulations/" second-id)))
-                       (.DELETE)
-                       (.build))
-                   (HttpResponse$BodyHandlers/ofString))
-            cancelled (poll second-id #"\"status\":\"cancelled\"")
-            third-response (post "{:duration 2.0 :samplePeriod 0.1 :seed \"00000000000000000000000000000003\"}")
-            third-id (second (re-find #"\"id\":\"([^\"]+)\"" (.body third-response)))
-            failed (poll third-id #"\"status\":\"failed\"")]
-        (is (= 202 (.statusCode first)))
-        (is (= 409 (.statusCode conflict)))
-        (is (re-find #"\"status\":\"complete\"" completed))
-        (is (= 202 (.statusCode second-response)))
-        (is (= 202 (.statusCode cancel-response)))
-        (is (re-find #"\"status\":\"cancelled\"" cancelled))
-        (is (re-find #"00000000000000000000000000000001" cancelled))
-        (is (= 202 (.statusCode third-response)))
-        (is (re-find #"\"status\":\"failed\"" failed))
-        (is (re-find #"\"result\":\{" failed))
-        (is (re-find #"00000000000000000000000000000001" failed)))
-      (finally (stop)))))
+        original-simulate simulation/simulate
+        run-count (atom 0)
+        first-run-release (CountDownLatch. 1)
+        controlled-simulate
+        (fn [simulation-model options]
+          (case (swap! run-count inc)
+            1 (do
+                (when-not (.await first-run-release 5 TimeUnit/SECONDS)
+                  (throw (ex-info "Timed out waiting to test a simulation conflict" {})))
+                (original-simulate simulation-model options))
+            2 (do
+                (while (not ((:cancelled? options)))
+                  (Thread/sleep 1))
+                (original-simulate simulation-model options))
+            (original-simulate simulation-model options)))]
+    (with-redefs [simulation/simulate controlled-simulate]
+      (let [{:keys [url stop]} (gui/start! model {:port 0})
+            client (HttpClient/newHttpClient)
+            post (fn [body]
+                   (.send client
+                          (-> (HttpRequest/newBuilder (URI/create (str url "/api/simulations")))
+                              (.header "Content-Type" "application/edn")
+                              (.POST (HttpRequest$BodyPublishers/ofString body))
+                              (.build))
+                          (HttpResponse$BodyHandlers/ofString)))
+            poll (fn [id terminal]
+                   (loop [attempt 0]
+                     (let [response
+                           (.send client
+                                  (-> (HttpRequest/newBuilder
+                                       (URI/create (str url "/api/simulations/" id)))
+                                      (.GET)
+                                      (.build))
+                                  (HttpResponse$BodyHandlers/ofString))
+                           body (.body response)]
+                       (if (or (re-find terminal body) (= attempt 150))
+                         body
+                         (do (Thread/sleep 10) (recur (inc attempt)))))))]
+        (try
+          (let [first (post "{:duration 0.1 :samplePeriod 0.1 :seed \"00000000000000000000000000000001\"}")
+                first-id (second (re-find #"\"id\":\"([^\"]+)\"" (.body first)))
+                conflict (post "{:duration 0.1 :samplePeriod 0.1}")]
+            (.countDown first-run-release)
+            (let [completed (poll first-id #"\"status\":\"complete\"")
+                  second-response (post "{:duration 2.0 :samplePeriod 0.1 :seed \"00000000000000000000000000000002\"}")
+                  second-id (second (re-find #"\"id\":\"([^\"]+)\"" (.body second-response)))
+                  cancel-response
+                  (.send client
+                         (-> (HttpRequest/newBuilder
+                              (URI/create (str url "/api/simulations/" second-id)))
+                             (.DELETE)
+                             (.build))
+                         (HttpResponse$BodyHandlers/ofString))
+                  cancelled (poll second-id #"\"status\":\"cancelled\"")
+                  third-response (post "{:duration 2.0 :samplePeriod 0.1 :seed \"00000000000000000000000000000003\"}")
+                  third-id (second (re-find #"\"id\":\"([^\"]+)\"" (.body third-response)))
+                  failed (poll third-id #"\"status\":\"failed\"")]
+              (is (= 202 (.statusCode first)))
+              (is (= 409 (.statusCode conflict)))
+              (is (re-find #"\"status\":\"complete\"" completed))
+              (is (= 202 (.statusCode second-response)))
+              (is (= 202 (.statusCode cancel-response)))
+              (is (re-find #"\"status\":\"cancelled\"" cancelled))
+              (is (re-find #"00000000000000000000000000000001" cancelled))
+              (is (= 202 (.statusCode third-response)))
+              (is (re-find #"\"status\":\"failed\"" failed))
+              (is (re-find #"\"result\":\{" failed))
+              (is (re-find #"00000000000000000000000000000001" failed))))
+          (finally (stop)))))))
