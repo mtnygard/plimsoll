@@ -249,6 +249,9 @@ back to their first.
 
 Each workload also appears as a source node before its first service station.
 Open sources show arrival rate; closed sources show population and think time.
+
+![A workload source node preceding its first service station in the GUI topology](docs/images/gui-topology-source-node.png)
+
 Use optional class metadata such as `:entry :api-gateway` when the displayed
 entry station cannot be inferred unambiguously. This affects only the drawing.
 
