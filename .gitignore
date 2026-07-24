@@ -1,6 +1,3 @@
 .cpcache/
 target/
 pdq/
-PDQ-*.tar.gz
-pdq_*.tar.gz
-sf_files.json
