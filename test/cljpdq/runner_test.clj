@@ -14,6 +14,15 @@
 (deftest deterministic-json-sorts-map-keys
   (is (= "{\"a\":1,\"b\":2}" (json/encode {:b 2 :a 1}))))
 
+(deftest dependency-free-json-codec-decodes-otel-shaped-values
+  (is (= {"resourceSpans" [{"resource" {"attributes" []}}]
+          "sampled" true
+          "count" 12}
+         (json/decode
+          "{\"resourceSpans\":[{\"resource\":{\"attributes\":[]}}],\"sampled\":true,\"count\":12}")))
+  (is (thrown-with-msg? clojure.lang.ExceptionInfo #"Trailing"
+                        (json/decode "{} false"))))
+
 (deftest templates-are-versioned-models
   (doseq [template ["open" "closed" "mixed" "msc"]]
     (testing template

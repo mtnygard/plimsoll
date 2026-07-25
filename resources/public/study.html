@@ -1,0 +1,65 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>cljpdq · Model discovery</title>
+  <link rel="stylesheet" href="/study.css">
+</head>
+<body>
+  <header>
+    <div>
+      <p class="eyebrow">cljpdq study</p>
+      <h1 id="study-title">Telemetry model discovery</h1>
+      <p id="study-status">Loading study…</p>
+    </div>
+    <div class="actions">
+      <button id="save-review" class="secondary">Save review</button>
+      <button id="accept-baseline">Accept baseline &amp; solve</button>
+    </div>
+  </header>
+  <main>
+    <section class="summary-grid">
+      <article><span>Stage</span><strong id="stage">—</strong></article>
+      <article><span>Evidence</span><strong id="evidence-count">—</strong></article>
+      <article><span>Blocking decisions</span><strong id="blocking-count">—</strong></article>
+      <article><span>Revision</span><strong id="revision">—</strong></article>
+    </section>
+
+    <section>
+      <div class="section-heading">
+        <div><p class="eyebrow">Topology boundary</p><h2>Candidate resources</h2></div>
+        <p>Observed dependencies stay candidates until you include them.</p>
+      </div>
+      <div id="resources" class="cards"></div>
+    </section>
+
+    <section>
+      <div class="section-heading">
+        <div><p class="eyebrow">Workload evidence</p><h2>Candidate workloads</h2></div>
+        <p>Confirm every analytic input before creating a model.</p>
+      </div>
+      <div id="workloads" class="cards"></div>
+    </section>
+
+    <section class="split">
+      <div>
+        <div class="section-heading"><div><p class="eyebrow">Review queue</p><h2>Unresolved</h2></div></div>
+        <div id="unresolved" class="list"></div>
+      </div>
+      <div>
+        <div class="section-heading"><div><p class="eyebrow">Optional assistance</p><h2>Agent proposals</h2></div></div>
+        <div id="proposals" class="list empty">No proposal artifact imported.</div>
+      </div>
+    </section>
+
+    <section id="run-section" hidden>
+      <div class="section-heading"><div><p class="eyebrow">First analytic run</p><h2>Baseline result</h2></div></div>
+      <pre id="run-result"></pre>
+    </section>
+  </main>
+  <div id="toast" role="status"></div>
+  <script>window.CLJPDQ_STUDY_TOKEN="__STUDY_TOKEN__";</script>
+  <script src="/study.js"></script>
+</body>
+</html>

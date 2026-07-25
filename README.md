@@ -79,6 +79,27 @@ See **[Writing cljpdq Model Files](docs/model-files.md)** for the complete EDN
 structure, every supported key and default, units, demand notation, display
 edges, solver selection, result fields, and modeling limitations.
 
+## Telemetry-Assisted Model Discovery
+
+Create a versioned local study from bounded OpenTelemetry traces and metrics,
+review measured and derived evidence in the browser, and accept a standalone
+schema-v2 baseline:
+
+```sh
+clojure -M:study init --study studies/checkout --id checkout-baseline
+clojure -M:study import-otel --study studies/checkout \
+  --traces telemetry/traces.jsonl \
+  --metrics telemetry/metrics.jsonl \
+  --mapping telemetry/mapping.edn
+clojure -M:gui --study studies/checkout
+```
+
+The workflow is import-only: cljpdq does not expose an OTLP receiver or become
+an operational telemetry service. Dynatrace Grail/Smartscape, Prometheus
+enrichment, and provider-neutral agent proposals use the same evidence and
+study contracts. See the
+[telemetry discovery quickstart](docs/telemetry-model-discovery-quickstart.md).
+
 ## Choose an Example
 
 Each example is directly runnable after downloading the repository or the

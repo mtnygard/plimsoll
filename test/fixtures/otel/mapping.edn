@@ -1,0 +1,19 @@
+{:cljpdq.otel/schema-version 1
+ :window {:start "1970-01-01T00:00:00Z"
+          :end "1970-01-01T00:00:10Z"}
+ :identity {:service "service.name"
+            :instance "service.instance.id"}
+ :scope {:include-services ["checkout-api" "orders-db"]}
+ :workloads {:sampling-factor 1.0}
+ :metrics
+ {:request-count {:name "requests.completed"
+                  :class "checkout-api-get-orders"}
+  :busy-time [{:name "busy.api"
+               :class "checkout-api-get-orders"
+               :resource "checkout-api"}
+              {:name "busy.db"
+               :class "checkout-api-get-orders"
+               :resource "orders-db"}]
+  :capacity [{:name "capacity.api" :resource "checkout-api"}
+             {:name "capacity.db" :resource "orders-db"}]}
+ :redaction {:allow-attributes ["service.name" "service.instance.id"]}}

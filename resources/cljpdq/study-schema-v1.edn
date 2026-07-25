@@ -1,0 +1,64 @@
+{:schema :cljpdq/study
+ :schema-version 1
+ :manifest
+ {:required [:cljpdq.study/schema-version :id :created-at :revision
+             :artifacts :active]
+  :fields
+  {:cljpdq.study/schema-version {:type :integer :allowed [1]}
+   :id {:type :string :non-blank true}
+   :title {:type :string}
+   :created-at {:type :string :format :iso-8601-instant}
+   :updated-at {:type :string :format :iso-8601-instant}
+   :revision {:type :integer :minimum 0}
+   :artifacts {:type :vector :items :artifact-descriptor}
+   :active {:type :map :keys :artifact-types :values :artifact-id}}}
+ :artifact-descriptor
+ {:required [:id :type :path :sha256 :bytes :created-at :parents]
+  :fields
+  {:id {:type :string}
+   :type {:allowed [:import :evidence :discovery :assumptions
+                    :agent-request :agent-proposals :model :run]}
+   :path {:type :study-relative-path :must-remain-within-study true}
+   :sha256 {:type :string :pattern "^[0-9a-f]{64}$"}
+   :bytes {:type :integer :minimum 0}
+   :created-at {:type :string :format :iso-8601-instant}
+   :parents {:type :vector :items :artifact-id}
+   :source {:type :map :credentials-allowed false}}}
+ :evidence
+ {:required [:cljpdq.evidence/schema-version :observations :diagnostics]
+  :observation
+  {:required [:target :state]
+   :fields
+   {:target {:type :semantic-target}
+    :state {:allowed [:measured :derived :assumed :missing]}
+    :value {:type :any}
+    :unit {:type :keyword}
+    :source {:type :vector :items :artifact-id}
+    :method {:type :keyword}
+    :coverage {:type :map}
+    :limitations {:type :vector}
+    :evidence-refs {:type :vector :items :artifact-id}}}}
+ :semantic-target
+ {:required [:entity :id :field]
+  :fields
+  {:entity {:allowed [:resource :workload :metric]}
+   :id {:type :string}
+   :field {:type :keyword}
+   :resource {:type :string :optional true}}}
+ :assumption
+ {:required [:target :disposition]
+  :fields
+  {:target {:type :semantic-target}
+   :disposition {:allowed [:accepted :edited :rejected :unresolved]}
+   :value {:type :any}
+   :range {:type :low-high}
+   :alternatives {:type :vector}
+   :rationale {:type :string}
+   :evidence-refs {:type :vector}}}
+ :invariants
+ [:raw-imports-are-immutable
+  :typed-artifacts-are-immutable-numbered-revisions
+  :manifest-updates-are-atomic
+  :model-artifacts-conform-to-model-schema-v2
+  :model-artifacts-contain-no-study-provenance
+  :credentials-are-never-persisted]}

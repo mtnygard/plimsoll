@@ -98,7 +98,15 @@
   (is (= {:host "0.0.0.0" :port 9090 :model-path "outside/model.edn"}
          (gui/parse-cli ["outside/model.edn" "--port" "9090" "--host" "0.0.0.0"])))
   (is (thrown-with-msg? clojure.lang.ExceptionInfo #"Port must"
-                        (gui/parse-cli ["--port" "not-a-port"]))))
+                        (gui/parse-cli ["--port" "not-a-port"])))
+  (is (= "studies/checkout"
+         (:study-path (gui/parse-cli ["--study" "studies/checkout"]))))
+  (is (thrown-with-msg? clojure.lang.ExceptionInfo #"mutually exclusive"
+                        (gui/parse-cli ["--model" "model.edn"
+                                        "--study" "study"])))
+  (is (thrown-with-msg? clojure.lang.ExceptionInfo #"loopback"
+                        (gui/start-study! "missing-study"
+                                          {:host "0.0.0.0" :port 0}))))
 
 (def test-model
   (pdq/model :test-network

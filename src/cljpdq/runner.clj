@@ -326,6 +326,34 @@
                         (for [[resource-id node] (:nodes solution)]
                           [(identifier resource-id) (node-result node)]))))))
 
+(defn solve-model
+  "Validate and solve an in-memory schema-v2 model.
+
+  Returns the same data contract as the CLI without serializing it. An unstable
+  model is a successful solve result. Invalid models are returned with
+  `:valid false` and are not solved."
+  ([model-value] (solve-model model-value {}))
+  ([model-value {:keys [view] :or {view :summary} :as options}]
+   (let [prepared (model/prepare-model model-value)]
+     (if-not (:valid? prepared)
+       {:schemaVersion 2
+        :valid false
+        :errors (vec (:errors prepared))
+        :warnings (vec (:warnings prepared))}
+       (try
+         (let [normalized (:model prepared)
+               solution (pdq/solve normalized)
+               checks (evaluate-checks normalized solution options)
+               warnings (solution-warnings normalized solution
+                                           (:warnings prepared))]
+           (solution-view normalized solution view warnings checks))
+         (catch Exception error
+           {:schemaVersion 2
+            :valid true
+            :solved false
+            :errors [{:path [] :code :solver-error
+                      :message (.getMessage error)}]}))))))
+
 (defn- render [format value]
   (case format
     :json (json/encode value)

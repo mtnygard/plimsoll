@@ -1,0 +1,39 @@
+{:schema :cljpdq/otel-mapping
+ :schema-version 1
+ :required [:cljpdq.otel/schema-version :window :metrics]
+ :fields
+ {:cljpdq.otel/schema-version {:type :integer :allowed [1]}
+  :window {:type :map
+           :required [:start :end]
+           :fields {:start {:type :string :format :iso-8601-instant}
+                    :end {:type :string :format :iso-8601-instant}}}
+  :scope {:type :map
+          :fields {:include-services {:type :vector :items :string}
+                   :exclude-services {:type :vector :items :string}}}
+  :identity {:type :map
+             :fields {:service {:type :string :default "service.name"}
+                      :instance {:type :string
+                                 :default "service.instance.id"}}}
+  :workloads {:type :map
+              :fields {:operation-attribute {:type :string}
+                       :sampling-factor {:type :number
+                                         :exclusive-minimum 0.0}}}
+  :metrics
+  {:type :map
+   :roles
+   {:request-count {:dimensions [:class]}
+    :busy-time {:dimensions [:class :resource]}
+    :utilization {:dimensions [:resource]}
+    :capacity {:dimensions [:resource]}}
+   :selector
+   {:one-of [:name :name-pattern]
+    :optional [:attributes :class :class-attribute
+               :resource :resource-attribute :scale]}}
+  :redaction {:type :map
+              :fields {:allow-attributes {:type :vector :items :string}}}}
+ :input-contract
+ {:traces :otlp-jsonl-traces-data
+  :metrics :otlp-jsonl-metrics-data
+  :compression :unsupported
+  :protobuf :unsupported
+  :mixed-signals :unsupported}}

@@ -2,8 +2,11 @@
   "A dependency-free browser UI for inspecting and solving cljpdq models."
   (:gen-class)
   (:require [cljpdq.core :as pdq]
+            [cljpdq.json :as json]
             [cljpdq.simulation :as simulation]
             [cljpdq.simulation-export :as simulation-export]
+            [cljpdq.study :as study]
+            [cljpdq.study-web :as study-web]
             [clojure.edn :as edn]
             [clojure.java.io :as io]
             [clojure.string :as str])
@@ -17,9 +20,11 @@
   (str "cljpdq queueing-network GUI\n\n"
        "Usage:\n"
        "  java -jar cljpdq-gui-standalone.jar --model MODEL.edn [options]\n"
+       "  java -jar cljpdq-gui-standalone.jar --study STUDY-DIR [options]\n"
        "  java -jar cljpdq-gui-standalone.jar MODEL.edn [options]\n\n"
        "Options:\n"
        "  -m, --model PATH  Plain EDN model file (may be outside this project)\n"
+       "      --study PATH  Local telemetry-discovery study directory\n"
        "  -p, --port PORT   HTTP port; default 8080, or 0 for an available port\n"
        "      --host HOST   Bind address; default 127.0.0.1\n"
        "  -h, --help        Show this help\n"))
@@ -42,6 +47,9 @@
         ("-m" "--model") (if-let [value (second remaining)]
                               (recur (nnext remaining) (assoc options :model-path value))
                               (throw (ex-info "--model requires a file path" {})))
+        "--study" (if-let [value (second remaining)]
+                    (recur (nnext remaining) (assoc options :study-path value))
+                    (throw (ex-info "--study requires a directory path" {})))
         ("-p" "--port") (if-let [value (second remaining)]
                             (recur (nnext remaining) (assoc options :port (parse-port value)))
                             (throw (ex-info "--port requires a value" {})))
@@ -53,7 +61,10 @@
           (if (:model-path options)
             (throw (ex-info (str "Unexpected argument: " arg) {:argument arg}))
             (recur (next remaining) (assoc options :model-path arg)))))
-      options)))
+      (do
+        (when (and (:model-path options) (:study-path options))
+          (throw (ex-info "--model and --study are mutually exclusive" {})))
+        options))))
 
 (defn- require-field [value field description]
   (when-not (contains? value field)
@@ -569,6 +580,71 @@
                    (.shutdownNow simulation-executor)
                    (.shutdownNow executor))}))))
 
+(defn- loopback-host? [host]
+  (or (= host "localhost")
+      (= host "::1")
+      (= host "0:0:0:0:0:0:0:1")
+      (boolean (re-matches #"127(?:\.\d{1,3}){3}" host))))
+
+(defn- request-headers [^HttpExchange exchange]
+  (into {}
+        (for [[key values] (.entrySet (.getRequestHeaders exchange))]
+          [(str/lower-case (str key)) (first values)])))
+
+(defn- study-asset [path token]
+  (let [resource (case path
+                   "/" "public/study.html"
+                   "/study.js" "public/study.js"
+                   "/study.css" "public/study.css"
+                   nil)]
+    (when resource
+      (cond-> (slurp (io/resource resource))
+        (= path "/") (str/replace "__STUDY_TOKEN__" token)))))
+
+(defn- study-handler [root token]
+  (reify HttpHandler
+    (handle [_ exchange]
+      (let [path (.getPath (.getRequestURI exchange))
+            method (.getRequestMethod exchange)]
+        (if-let [asset (and (= method "GET") (study-asset path token))]
+          (respond! exchange 200
+                    (case path
+                      "/" "text/html; charset=utf-8"
+                      "/study.js" "text/javascript; charset=utf-8"
+                      "/study.css" "text/css; charset=utf-8")
+                    asset)
+          (let [body (when-not (= method "GET")
+                       (slurp (.getRequestBody exchange) :encoding "UTF-8"))
+                response
+                (study-web/handle root token
+                                  {:method (keyword (str/lower-case method))
+                                   :path path
+                                   :headers (request-headers exchange)
+                                   :body body})]
+            (respond! exchange (:status response) (:content-type response)
+                      (json/encode (:body response)))))))))
+
+(defn start-study!
+  "Serve the local analyst review UI for a study. Study mode is loopback-only."
+  ([root] (start-study! root {}))
+  ([root {:keys [host port] :or {host "127.0.0.1" port 8080}}]
+   (when-not (loopback-host? host)
+     (throw (ex-info "Study mode may bind only to a loopback host"
+                     {:code :non-loopback-study-host :host host})))
+   (study/read-manifest root)
+   (let [server (HttpServer/create (InetSocketAddress. host (int port)) 0)
+         executor (Executors/newCachedThreadPool)
+         token (str/replace (str (UUID/randomUUID)) "-" "")]
+     (.createContext server "/" (study-handler root token))
+     (.setExecutor server executor)
+     (.start server)
+     (let [actual-port (.getPort (.getAddress server))]
+       {:server server
+        :port actual-port
+        :url (str "http://" host ":" actual-port)
+        :token token
+        :stop #(do (.stop server 0) (.shutdownNow executor))}))))
+
 (defn demo-model []
   (pdq/model
    :checkout-platform
@@ -584,16 +660,24 @@
 
 (defn -main [& args]
   (try
-    (let [{:keys [model-path host port help]} (parse-cli args)]
+    (let [{:keys [model-path study-path host port help]} (parse-cli args)]
       (if help
         (println usage)
-        (let [model (if model-path (read-model model-path) (demo-model))
-              {:keys [url stop]} (start! model {:host host :port port})]
-          (println (str "Loaded model " (identifier (:id model))
-                        (when model-path
-                          (str " from " (.getAbsolutePath (io/file model-path))))))
-          (println (str "cljpdq GUI is running at " url))
-          (.addShutdownHook (Runtime/getRuntime) (Thread. stop)))))
+        (if study-path
+          (let [{:keys [url stop]} (start-study! study-path
+                                                 {:host host :port port})]
+            (println (str "Loaded study "
+                          (:id (study/read-manifest study-path))
+                          " from " (.getAbsolutePath (io/file study-path))))
+            (println (str "cljpdq study review is running at " url))
+            (.addShutdownHook (Runtime/getRuntime) (Thread. stop)))
+          (let [model (if model-path (read-model model-path) (demo-model))
+                {:keys [url stop]} (start! model {:host host :port port})]
+            (println (str "Loaded model " (identifier (:id model))
+                          (when model-path
+                            (str " from " (.getAbsolutePath (io/file model-path))))))
+            (println (str "cljpdq GUI is running at " url))
+            (.addShutdownHook (Runtime/getRuntime) (Thread. stop))))))
     (catch Exception error
       (binding [*out* *err*]
         (println (str "Error: " (.getMessage error)))

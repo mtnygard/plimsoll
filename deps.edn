@@ -6,6 +6,7 @@
   {:test {:extra-paths ["test"]
          :main-opts ["-m" "cljpdq.test-runner"]}
   :gui {:main-opts ["-m" "cljpdq.gui"]}
+  :study {:main-opts ["-m" "cljpdq.study-runner"]}
   :solve {:main-opts ["-m" "cljpdq.runner"]}
   :simulate {:main-opts ["-m" "cljpdq.simulation-runner"]}
   :build {:deps {io.github.clojure/tools.build {:mvn/version "0.10.10"}}

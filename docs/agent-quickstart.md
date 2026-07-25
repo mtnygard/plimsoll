@@ -17,6 +17,11 @@ the compact operational contract. For explanations and examples, see
    `checks` before interpreting class metrics.
 4. Revise the model or capacity, then rerun the same command.
 
+For telemetry-derived work, review the study and accept an immutable baseline
+before solving. Treat `models/baseline-vNNN.edn` exactly like any other
+schema-v2 model; provenance, assumptions, and agent proposals remain beside it
+in the study and must not be copied into the model.
+
 For a hard acceptance gate:
 
 ```sh
