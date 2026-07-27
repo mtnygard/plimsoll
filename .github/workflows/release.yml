@@ -1,4 +1,4 @@
-name: Release standalone JAR
+name: Release Plimsoll standalone JAR
 
 on:
   push:
@@ -57,7 +57,7 @@ jobs:
         run: clojure -T:build uber
 
       - name: Smoke-test standalone JAR
-        run: java -jar target/cljpdq-gui-standalone.jar --help
+        run: java -jar target/plimsoll-standalone.jar --help
 
       - name: Create GitHub release
         env:
@@ -65,9 +65,9 @@ jobs:
           RELEASE_TAG: master-${{ github.sha }}
         run: >-
           gh release create "$RELEASE_TAG"
-          target/cljpdq-gui-standalone.jar
+          target/plimsoll-standalone.jar
           --repo "$GITHUB_REPOSITORY"
           --target "$GITHUB_SHA"
-          --title "cljpdq ${GITHUB_SHA::7}"
+          --title "Plimsoll ${GITHUB_SHA::7}"
           --generate-notes
           --latest

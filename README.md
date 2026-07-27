@@ -1,32 +1,46 @@
-# cljpdq
+# Plimsoll
 
-`cljpdq` is a small Clojure queueing-network library and browser workbench
-inspired by Neil Gunther's PDQ, "Pretty Damn Quick." Describe a performance
-model with ordinary data, solve it, and inspect estimated throughput, response
-time, queue length, and utilization.
+**Find the safe operating envelope of software systems.**
 
-You can use cljpdq in two ways:
+Plimsoll is a performance-modeling and capacity-analysis workbench. Describe a
+system with ordinary data, solve analytic queueing models, simulate changing
+demand, derive candidate models from bounded telemetry, and inspect the results
+through machine-readable tools or a browser interface.
 
-- Run the standalone JAR with a plain, data-only EDN model and inspect it in
-  the browser GUI.
-- Build and solve models from Clojure code.
+The name comes from the Plimsoll line: the load line that marks how heavily a
+ship can be loaded while remaining safe under specified conditions. Plimsoll
+applies the same idea to software systems by exposing saturation, bottlenecks,
+headroom, and the effects of changes in load or capacity.
+
+Plimsoll began as a Clojure implementation inspired by Neil Gunther's PDQ and
+has grown into a broader performance-modeling and capacity-analysis workbench.
+
+Its major capabilities are:
+
+1. Analytic queueing-network modeling
+2. Time-varying discrete-event simulation
+3. Telemetry-assisted model discovery and studies
+4. Browser visualization and review
+5. Headless, deterministic, agent-friendly execution
+6. A Clojure library API
+7. PDQ lineage, parity coverage, and references
 
 LLM agents should start with the compact
 [Agent Quickstart](docs/agent-quickstart.md), then use the headless `:solve`
 command for structured validation and results.
 
-![cljpdq browser workbench showing a solved checkout platform queueing network](docs/images/cljpdq-gui.png)
+![Plimsoll browser workbench showing a solved checkout platform queueing network](docs/images/plimsoll-gui.png)
 
 ## Quick Start: Run the Standalone JAR
 
-Install a Java runtime, then download `cljpdq-gui-standalone.jar` from the
-[latest GitHub release](https://github.com/mtnygard/cljpdq/releases/latest).
+Install a Java runtime, then download `plimsoll-standalone.jar` from the
+[latest GitHub release](https://github.com/mtnygard/plimsoll/releases/latest).
 The JAR is self-contained, so you do not need Clojure or a source checkout.
 
 Start the browser GUI with your model:
 
 ```sh
-java -jar cljpdq-gui-standalone.jar --model /path/to/model.edn
+java -jar plimsoll-standalone.jar --model /path/to/model.edn
 ```
 
 Open <http://127.0.0.1:8080> and select **Run solve**. The graph shows service
@@ -48,7 +62,7 @@ solve. SLA results are shown per workload as met or missed.
 A minimal model file looks like this:
 
 ```clojure
-{:cljpdq/schema-version 2
+{:plimsoll/schema-version 2
  :id :minimal-web-service
  :resources [{:id :cpu}]
  :classes [{:id :requests
@@ -63,19 +77,19 @@ With seconds as the time unit, this describes 20 requests per second and 10
 milliseconds of CPU demand per request. Save it as `model.edn` and run:
 
 ```sh
-java -jar cljpdq-gui-standalone.jar --model model.edn
+java -jar plimsoll-standalone.jar --model model.edn
 ```
 
 A positional model path and alternate port also work:
 
 ```sh
-java -jar cljpdq-gui-standalone.jar model.edn --port 9090
+java -jar plimsoll-standalone.jar model.edn --port 9090
 ```
 
 Run with `--help` for all command-line options. The model path may be anywhere
 on the filesystem. EDN is read as data only; no Clojure code is evaluated.
 
-See **[Writing cljpdq Model Files](docs/model-files.md)** for the complete EDN
+See **[Writing Plimsoll Model Files](docs/model-files.md)** for the complete EDN
 structure, every supported key and default, units, demand notation, display
 edges, solver selection, result fields, and modeling limitations.
 
@@ -94,7 +108,7 @@ clojure -M:study import-otel --study studies/checkout \
 clojure -M:gui --study studies/checkout
 ```
 
-The workflow is import-only: cljpdq does not expose an OTLP receiver or become
+The workflow is import-only: Plimsoll does not expose an OTLP receiver or become
 an operational telemetry service. Dynatrace Grail/Smartscape, Prometheus
 enrichment, and provider-neutral agent proposals use the same evidence and
 study contracts. See the
@@ -137,27 +151,27 @@ A model contains:
 Keep time units consistent. If `:arrival-rate` is requests per second, service
 demands, service times, and think times must be expressed in seconds.
 
-## Use cljpdq from Clojure
+## Use Plimsoll from Clojure
 
 Require the core namespace, construct a model, and solve it:
 
 ```clojure
-(require '[cljpdq.core :as pdq])
+(require '[plimsoll.core :as p])
 
 (def web-app
-  (pdq/model
+  (p/model
    :web-app
-   [(pdq/resource :cpu)
-    (pdq/resource :disk)
-    (pdq/resource :network {:kind :delay})]
-   [(pdq/open-class :requests
+   [(p/resource :cpu)
+    (p/resource :disk)
+    (p/resource :network {:kind :delay})]
+   [(p/open-class :requests
                     35.0
                     {:cpu {:visits 2.0 :service-time 0.004}
                      :disk {:visits 0.4 :service-time 0.012}
                      :network 0.002})]))
 
-(def solution (pdq/solve web-app))
-(println (pdq/report solution))
+(def solution (p/solve web-app))
+(println (p/report solution))
 ```
 
 Run the complete source example:
@@ -170,18 +184,18 @@ clojure -M -m web-app
 
 ```clojure
 ;; Resources
-(pdq/resource :cpu)                         ; one queueing server
-(pdq/resource :workers {:servers 8})        ; eight queueing servers
-(pdq/resource :network {:kind :delay})      ; no queueing delay
-(pdq/create-multiserver-closed 300 :threads) ; PDQ MSC/FESC center
+(p/resource :cpu)                          ; one queueing server
+(p/resource :workers {:servers 8})         ; eight queueing servers
+(p/resource :network {:kind :delay})       ; no queueing delay
+(p/create-multiserver-closed 300 :threads) ; PDQ MSC/FESC center
 
 ;; Open class: id, arrival rate, demands
-(pdq/open-class :web 100.0
+(p/open-class :web 100.0
                 {:cpu 0.003
                  :disk {:visits 0.2 :service-time 0.010}})
 
 ;; Closed class: id, customers, think time, demands
-(pdq/closed-class :users 50 3.0
+(p/closed-class :users 50 3.0
                   {:cpu 0.020
                    :database 0.050})
 ```
@@ -196,18 +210,18 @@ All builder operations return new immutable model values:
 
 ```clojure
 (def model
-  (-> (pdq/init-model :worker-pool)
-      (pdq/add-resource (pdq/create-multi-node 3 :server))
-      (pdq/add-class (pdq/create-open :work 2.0 {}))
-      (pdq/set-demand :server :work 1.0)))
+  (-> (p/init-model :worker-pool)
+      (p/add-resource (p/create-multi-node 3 :server))
+      (p/add-class (p/create-open :work 2.0 {}))
+      (p/set-demand :server :work 1.0)))
 
-(def solution (pdq/solve model))
+(def solution (p/solve model))
 
-(pdq/get-thruput solution :work)
-(pdq/get-response solution :work)
-(pdq/get-utilization solution :server)
-(pdq/get-residence-time solution :server :work)
-(pdq/get-queue-length solution :server)
+(p/get-thruput solution :work)
+(p/get-response solution :work)
+(p/get-utilization solution :server)
+(p/get-residence-time solution :server :work)
+(p/get-queue-length solution :server)
 ```
 
 Aliases include `create-node`, `create-open`, `create-closed`,
@@ -219,12 +233,12 @@ Aliases include `create-node`, `create-open`, `create-closed`,
 every closed class:
 
 ```clojure
-(pdq/closed-bounds model)
+(p/closed-bounds model)
 ```
 
 ## Understand the Report
 
-`pdq/report` prints the selected method and stability followed by class and
+`p/report` prints the selected method and stability followed by class and
 resource metrics:
 
 - `X` is throughput.
@@ -253,7 +267,7 @@ errors, sanity warnings, and acceptance predicates such as
 `--max-utilization-per-server 0.85`.
 
 See the [Agent Quickstart](docs/agent-quickstart.md) for the concise execution
-contract and `resources/cljpdq/model-schema-v2.edn` for the versioned
+contract and `resources/plimsoll/model-schema-v2.edn` for the versioned
 machine-readable model schema.
 
 ## Simulate Changing Demand
@@ -272,7 +286,7 @@ The browser workbench runs simulations in the background and displays six
 synchronized, zoomable metric panels. A play/pause scrubber drives the shared
 chart cursor and topology metrics. Optional `:start-time`,
 `:display-time-zone`, and `:time-unit` fields add wall-clock labels while the
-engine continues to use relative time. See [Writing cljpdq Model Files](docs/model-files.md#time-varying-simulation-inputs)
+engine continues to use relative time. See [Writing Plimsoll Model Files](docs/model-files.md#time-varying-simulation-inputs)
 for curve, distribution, route, and run-setting syntax.
 
 ## GUI Topology
@@ -301,7 +315,7 @@ than the maximum latency of parallel calls.
 Applications can also serve an in-memory model:
 
 ```clojure
-(require '[cljpdq.gui :as gui])
+(require '[plimsoll.gui :as gui])
 
 (def running (gui/start! web-app {:port 8080}))
 ;; Stop it later with ((:stop running)). Use port 0 for an available port.
@@ -309,7 +323,7 @@ Applications can also serve an in-memory model:
 
 ## Supported Models and Current Limits
 
-cljpdq currently supports:
+Plimsoll currently supports:
 
 - Open single-class and multiclass queueing networks.
 - Exact closed single-class and multiclass product-form MVA for single-server
@@ -323,14 +337,14 @@ cljpdq currently supports:
 
 It does not currently provide exact mixed or general closed multiserver
 solving, finite-buffer queues, priorities, blocking, or state-dependent
-routing. See [Writing cljpdq Model Files](docs/model-files.md#how-the-solver-is-selected)
+routing. See [Writing Plimsoll Model Files](docs/model-files.md#how-the-solver-is-selected)
 for the solver assumptions that apply to each supported shape.
 
 ---
 
 ## Project Development
 
-The remaining sections are for contributors working on cljpdq itself.
+The remaining sections are for contributors working on Plimsoll itself.
 
 ### Run tests
 
@@ -349,19 +363,19 @@ clojure -T:build uber
 ```
 
 The build starts from a clean `target` directory and writes
-`target/cljpdq-gui-standalone.jar`. Verify the executable JAR locally with:
+`target/plimsoll-standalone.jar`. Verify the executable JAR locally with:
 
 ```sh
-java -jar target/cljpdq-gui-standalone.jar --help
+java -jar target/plimsoll-standalone.jar --help
 ```
 
 ### Release the standalone JAR
 
 Every push to `master` on
-[the public GitHub repository](https://github.com/mtnygard/cljpdq) runs the
+[the public GitHub repository](https://github.com/mtnygard/plimsoll) runs the
 test suite, builds the standalone JAR, smoke-tests it, and creates a GitHub
 release for that commit. The release contains
-`cljpdq-gui-standalone.jar` and becomes the repository's latest release, so
+`plimsoll-standalone.jar` and becomes the repository's latest release, so
 the download link in the quick start always points to the newest successful
 `master` build.
 

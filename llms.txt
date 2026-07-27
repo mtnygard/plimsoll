@@ -1,12 +1,16 @@
-# cljpdq
+# Plimsoll
 
-> Queueing-network models in data-only EDN with headless JSON/EDN solving.
+> Find the safe operating envelope of software systems.
+
+Plimsoll is a performance-modeling and capacity-analysis workbench with
+analytic solving, time-varying simulation, telemetry-assisted discovery,
+machine-readable execution, and browser-based review.
 
 ## Start here
 
 - [Agent quickstart](docs/agent-quickstart.md): compact model, command, output,
   evaluation order, predicates, and exit codes.
-- [Machine-readable model schema](resources/cljpdq/model-schema-v2.edn): versioned
+- [Machine-readable model schema](resources/plimsoll/model-schema-v2.edn): versioned
   fields, types, defaults, references, and solver constraints.
 
 ## Deeper references

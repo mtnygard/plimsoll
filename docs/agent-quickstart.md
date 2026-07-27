@@ -1,6 +1,6 @@
-# cljpdq Agent Quickstart
+# Plimsoll Agent Quickstart
 
-Use this guide when generating, solving, or evaluating a cljpdq model. It is
+Use this guide when generating, solving, or evaluating a Plimsoll model. It is
 the compact operational contract. For explanations and examples, see
 [`model-files.md`](model-files.md).
 
@@ -31,7 +31,7 @@ clojure -M:solve --model model.edn --format json --view summary --require-stable
 ## Minimal Valid Model
 
 ```clojure
-{:cljpdq/schema-version 2
+{:plimsoll/schema-version 2
  :id :api-service
  :resources [{:id :cpu}]
  :classes [{:id :requests
@@ -51,7 +51,7 @@ Top level:
 
 | Key | Required | Value |
 | --- | --- | --- |
-| `:cljpdq/schema-version` | yes | `2` |
+| `:plimsoll/schema-version` | yes | `2` |
 | `:id` | yes | unique model identifier, preferably a keyword |
 | `:resources` | yes | non-empty vector of resource maps |
 | `:classes` | yes | non-empty vector of workload maps |
@@ -105,7 +105,7 @@ The second form means `demand = visits × service-time`. `:visits` defaults to
 
 ## Solver Selection
 
-Do not put a method in the model. cljpdq selects it.
+Do not put a method in the model. Plimsoll selects it.
 
 | Shape | Method | Exact? |
 | --- | --- | --- |
@@ -256,7 +256,7 @@ When approximate but exactness is required:
 
 ## Canonical References
 
-- Machine-readable schema: [`../resources/cljpdq/model-schema-v2.edn`](../resources/cljpdq/model-schema-v2.edn)
+- Machine-readable schema: [`../resources/plimsoll/model-schema-v2.edn`](../resources/plimsoll/model-schema-v2.edn)
 - Full model guide: [`model-files.md`](model-files.md)
 - Domain examples: [`../examples`](../examples)
-- Core solver behavior: [`../src/cljpdq/core.clj`](../src/cljpdq/core.clj)
+- Core solver behavior: [`../src/plimsoll/core.clj`](../src/plimsoll/core.clj)

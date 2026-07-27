@@ -23,11 +23,11 @@ Prepare two UTF-8 OTLP JSONL files:
   containing `resourceMetrics`.
 
 Create a mapping profile. Its field contract is
-`resources/cljpdq/otel-mapping-schema-v1.edn`; a runnable example is
+`resources/plimsoll/otel-mapping-schema-v1.edn`; a runnable example is
 `test/fixtures/otel/mapping.edn`.
 
 ```clojure
-{:cljpdq.otel/schema-version 1
+{:plimsoll.otel/schema-version 1
  :window {:start "2026-07-25T14:00:00Z"
           :end "2026-07-25T14:15:00Z"}
  :identity {:service "service.name"
@@ -97,7 +97,7 @@ The request contains evidence summaries and gaps, not raw telemetry. An
 importable proposal looks like:
 
 ```clojure
-{:cljpdq.agent/proposal-schema-version 1
+{:plimsoll.agent/proposal-schema-version 1
  :provider "local-or-approved-provider"
  :model "provider-model-name"
  :proposals
@@ -119,16 +119,16 @@ Proposals remain unresolved until an analyst accepts or edits them.
 
 ## Dynatrace and Prometheus
 
-Dynatrace profiles use `:cljpdq.dynatrace/schema-version 1` and query roles
+Dynatrace profiles use `:plimsoll.dynatrace/schema-version 1` and query roles
 `:resources`, `:topology`, `:workloads`, and `:demands`. Set
-`CLJPDQ_DYNATRACE_URL`, `CLJPDQ_DYNATRACE_CLIENT_ID`, and
-`CLJPDQ_DYNATRACE_CLIENT_SECRET`; optionally override
-`CLJPDQ_DYNATRACE_SSO_URL`. The adapter uses OAuth client credentials and
+`PLIMSOLL_DYNATRACE_URL`, `PLIMSOLL_DYNATRACE_CLIENT_ID`, and
+`PLIMSOLL_DYNATRACE_CLIENT_SECRET`; optionally override
+`PLIMSOLL_DYNATRACE_SSO_URL`. The adapter uses OAuth client credentials and
 current DQL/Smartscape APIs. Tokens and secrets are never persisted.
 
-Prometheus profiles use `:cljpdq.prometheus/schema-version 1` and query roles
+Prometheus profiles use `:plimsoll.prometheus/schema-version 1` and query roles
 `:arrival-rate`, `:capacity`, `:utilization`, and `:service-demand`. Set
-`CLJPDQ_PROMETHEUS_URL` and optionally `CLJPDQ_PROMETHEUS_TOKEN`. Prometheus
+`PLIMSOLL_PROMETHEUS_URL` and optionally `PLIMSOLL_PROMETHEUS_TOKEN`. Prometheus
 requires an existing discovery topology and never invents routes from metrics.
 
 Both commands require explicit `--from` and `--to` instants. Profiles contain

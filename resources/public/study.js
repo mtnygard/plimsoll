@@ -1,5 +1,5 @@
 const state = { revision: 0, payload: null };
-const token = window.CLJPDQ_STUDY_TOKEN;
+const token = window.PLIMSOLL_STUDY_TOKEN;
 const byId = id => document.getElementById(id);
 
 function toast(message) {
@@ -14,7 +14,7 @@ async function api(path, options = {}) {
     ...options,
     headers: {
       "Content-Type": "application/json",
-      "X-Cljpdq-Study-Token": token,
+      "X-Plimsoll-Study-Token": token,
       ...(options.headers || {})
     }
   });

@@ -4,7 +4,7 @@
 ;; Wi-Fi transmission is modeled as a delay because it does not have a queue.
 ;;
 ;; This fixed-user model uses exact closed multiclass MVA.
-{:cljpdq/schema-version 2
+{:plimsoll/schema-version 2
  :id :warehouse-handhelds
  :duration 120.0
  :sample-period 1.0

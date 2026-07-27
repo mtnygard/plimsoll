@@ -5,7 +5,7 @@
 ;;
 ;; A model containing both open and closed workloads uses the mixed
 ;; open/closed approximation.
-{:cljpdq/schema-version 2
+{:plimsoll/schema-version 2
  :id :hospital-records-system
  :duration 300.0
  :sample-period 5.0

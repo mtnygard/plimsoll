@@ -1,7 +1,7 @@
-# Writing cljpdq Model Files
+# Writing Plimsoll Model Files
 
-A cljpdq model file is one EDN map describing service resources and workload
-classes. Model files contain data only; cljpdq does not evaluate Clojure code
+A Plimsoll model file is one EDN map describing service resources and workload
+classes. Model files contain data only; Plimsoll does not evaluate Clojure code
 from them.
 
 If you are new to EDN, the notation used here is small:
@@ -18,7 +18,7 @@ This model sends 20 requests per second to one CPU. Each request requires
 10 milliseconds (`0.010` seconds) of CPU service:
 
 ```clojure
-{:cljpdq/schema-version 2
+{:plimsoll/schema-version 2
  :id :minimal-web-service
  :resources [{:id :cpu}]
  :classes [{:id :requests
@@ -46,7 +46,7 @@ key under `:demands` refers to the resource whose `:id` is `:cpu`.
 
 ## Units
 
-cljpdq does not impose a particular time unit, but all rates and times in a
+Plimsoll does not impose a particular time unit, but all rates and times in a
 model must be consistent. Seconds are usually the easiest choice:
 
 - `:arrival-rate` is arrivals per unit of time, such as requests per second.
@@ -65,7 +65,7 @@ factor of 1,000.
 
 | Key | Required | Value | Meaning |
 | --- | --- | --- | --- |
-| `:cljpdq/schema-version` | yes | `2` | Version of the model-file contract. |
+| `:plimsoll/schema-version` | yes | `2` | Version of the model-file contract. |
 | `:id` | yes | identifier | Name of the model. Keywords are recommended. |
 | `:resources` | yes | vector or list of maps | Service resources in the network. At least one is required. |
 | `:classes` | yes | vector or list of maps | Open and/or closed workload classes. At least one is required. |
@@ -142,7 +142,7 @@ An open class has an externally specified arrival rate:
 | `:arrival-rate` | yes | non-negative number | Arrivals per unit of time. The solved class throughput equals this rate. |
 
 An open resource becomes saturated when total offered utilization per server
-is at least `1.0`. cljpdq then reports the model as unstable and its queueing
+is at least `1.0`. Plimsoll then reports the model as unstable and its queueing
 time and queue length as infinite.
 
 ### Closed Classes
@@ -237,7 +237,7 @@ overrides from `:simulation` maps. Every class's `:route` defines the order in
 which a transaction reaches its demanded resources.
 
 ```clojure
-{:cljpdq/schema-version 2
+{:plimsoll/schema-version 2
  :id :daily-spike
  :duration 300.0
  :sample-period 1.0
@@ -293,7 +293,7 @@ simulator generates and records a 32-character hexadecimal seed for replay.
 Timeline fields can be overridden with `--start-time`,
 `--display-time-zone`, and `--time-unit`.
 Seeds initialize Apache Commons RNG 1.7's `XO_RO_SHI_RO_128_PP` provider;
-cljpdq does not implement its own pseudorandom generator. Results record the
+Plimsoll does not implement its own pseudorandom generator. Results record the
 provider, library version, and simulation-engine version. Exact replay is
 guaranteed for identical model and run inputs under that recorded engine
 version.

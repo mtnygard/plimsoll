@@ -5,7 +5,7 @@ Status: implemented foundation and source adapters
 ## Summary
 
 Telemetry-Assisted Model Discovery helps an analyst turn bounded observability
-data into an explainable, editable cljpdq model without manually transcribing
+data into an explainable, editable Plimsoll model without manually transcribing
 every resource, workload, visit count, arrival rate, and service demand.
 
 The feature creates a local analysis study, imports telemetry into that study,
@@ -13,7 +13,7 @@ derives the facts that can be calculated reliably, exposes gaps and ambiguity,
 and guides the analyst to a valid schema-v2 baseline model and first solve.
 Every model input remains traceable as measured, derived, assumed, or missing.
 
-This is an analyst workflow, not an operational observability service. cljpdq
+This is an analyst workflow, not an operational observability service. Plimsoll
 does not continuously receive, retain, or monitor telemetry.
 
 ## Problem
@@ -25,14 +25,14 @@ of work:
 - Reconstruct workload-specific participation and visits from traces.
 - Align request, utilization, capacity, and latency observations to one
   representative operating window.
-- Translate observability terminology and units into the cljpdq model contract.
+- Translate observability terminology and units into the Plimsoll model contract.
 - Distinguish service demand from observed response time and downstream delay.
 - Resolve facts that telemetry cannot identify, such as model boundaries,
   workload type, resource kind, and service demand allocation across classes.
 - Preserve enough evidence and rationale for another analyst to understand or
   revise the model later.
 
-Today that work happens outside cljpdq and ends with one hand-authored model
+Today that work happens outside Plimsoll and ends with one hand-authored model
 file. The resulting model may be useful, but its evidence, rejected
 alternatives, assumptions, and derivation history are easily lost.
 
@@ -58,7 +58,7 @@ The principal jobs are:
 - Identify missing information before relying on model results.
 - Explore whether reasonable assumptions change stability or bottleneck
   conclusions.
-- Hand a valid baseline into cljpdq's existing tune, solve, simulation, and
+- Hand a valid baseline into Plimsoll's existing tune, solve, simulation, and
   future scenario-comparison workflows.
 
 ## Product principles
@@ -115,7 +115,7 @@ study/
   reports/
 ```
 
-Study schema v1 is defined in `resources/cljpdq/study-schema-v1.edn`. Typed
+Study schema v1 is defined in `resources/plimsoll/study-schema-v1.edn`. Typed
 artifacts use immutable numbered filenames, while imports use content-addressed
 SHA-256 filenames. The artifact boundaries are:
 
@@ -213,7 +213,7 @@ All observations used together must be aligned to the same operating point.
 
 ### 4. Extract deterministic evidence
 
-cljpdq normalizes signals, corrects known counter behavior, derives supported
+Plimsoll normalizes signals, corrects known counter behavior, derives supported
 values, and records data-quality diagnostics. Deterministic extraction completes
 before any agent assistance.
 
@@ -237,7 +237,7 @@ overwrites an existing accepted model.
 
 ### 8. Validate and run
 
-cljpdq validates and solves the model, then presents results in this order:
+Plimsoll validates and solves the model, then presents results in this order:
 
 1. `valid`
 2. process outcome and requested checks
@@ -380,7 +380,7 @@ discovery, and assumption contracts.
 
 ## Acceptance criteria
 
-- cljpdq imports a bounded OTel artifact without starting a network listener or
+- Plimsoll imports a bounded OTel artifact without starting a network listener or
   background telemetry service.
 - The original import is preserved unchanged and every normalized observation
   identifies its source.

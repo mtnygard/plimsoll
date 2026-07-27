@@ -12,7 +12,7 @@
             :pdq-version "7.0.0"
             :model "Single server single open queue"}
    :tolerance {:absolute 1.0e-6 :relative 1.0e-6}
-   :model {:cljpdq/schema-version 2
+   :model {:plimsoll/schema-version 2
            :id :pdq-demo-mm1
            :resources [{:id :Cashier :servers 1 :kind :queue}]
            :classes [{:id :Customers
@@ -38,7 +38,7 @@
             :pdq-version "7.0.0"
             :model "Single server single closed queue"}
    :tolerance {:absolute 1.0e-6 :relative 1.0e-6}
-   :model {:cljpdq/schema-version 2
+   :model {:plimsoll/schema-version 2
            :id :pdq-demo-mm1n
            :resources [{:id :CPU :servers 1 :kind :queue}]
            :classes [{:id :compile
@@ -65,7 +65,7 @@
             :pdq-version "7.0.0"
             :model "Multiserver single open queue"}
    :tolerance {:absolute 1.0e-6 :relative 1.0e-6}
-   :model {:cljpdq/schema-version 2
+   :model {:plimsoll/schema-version 2
            :id :pdq-demo-mmm
            :resources [{:id :server :servers 3 :kind :queue}]
            :classes [{:id :work
@@ -91,7 +91,7 @@
             :pdq-version "7.0.0"
             :model "Simple M/M/4 model"}
    :tolerance {:absolute 1.0e-6 :relative 1.0e-6}
-   :model {:cljpdq/schema-version 2
+   :model {:plimsoll/schema-version 2
            :id :pdq-demo-spamcan
            :resources [{:id :spamCan :servers 4 :kind :queue}]
            :classes [{:id :Email
@@ -118,7 +118,7 @@
             :model "Multiple open workloads in PDQ 7.0"
             :selected-output-note "multiwo.R prints selected WflowA outputs for comparison with QSP Example 7.2"}
    :tolerance {:absolute 1.0e-6 :relative 1.0e-6}
-   :model {:cljpdq/schema-version 2
+   :model {:plimsoll/schema-version 2
            :id :pdq-demo-multiwo
            :resources [{:id :CPU :servers 1 :kind :queue}
                        {:id :DSK :servers 1 :kind :queue}]
@@ -169,7 +169,7 @@
             :pdq-version "7.0.0"
             :model "Two multiserver nodes in tandem"}
    :tolerance {:absolute 1.0e-6 :relative 1.0e-6}
-   :model {:cljpdq/schema-version 2
+   :model {:plimsoll/schema-version 2
            :id :pdq-demo-bookstore
            :resources [{:id :Browsing :servers 3000 :kind :queue}
                        {:id :Checkout :servers 4 :kind :queue}]
@@ -197,7 +197,7 @@
             :pdq-version "7.0.0"
             :model "Jackson network with feedback represented as visit-adjusted demands"}
    :tolerance {:absolute 1.0e-6 :relative 1.0e-6}
-   :model {:cljpdq/schema-version 2
+   :model {:plimsoll/schema-version 2
            :id :pdq-demo-passport
            :resources [{:id :Window1 :servers 1 :kind :queue}
                        {:id :Window2 :servers 1 :kind :queue}
@@ -233,7 +233,7 @@
             :pdq-version "7.0.0"
             :model "Closed 3-tier business application"}
    :tolerance {:absolute 1.0e-6 :relative 1.0e-6}
-   :model {:cljpdq/schema-version 2
+   :model {:plimsoll/schema-version 2
            :id :pdq-demo-ebiz
            :resources [{:id :WebServer :servers 1 :kind :queue}
                        {:id :AppServer :servers 1 :kind :queue}
@@ -270,7 +270,7 @@
             :pdq-version "7.0.0"
             :model "Closed HTTPd prefork model with one master and sixteen slave nodes"}
    :tolerance {:absolute 1.0e-6 :relative 1.0e-6}
-   :model {:cljpdq/schema-version 2
+   :model {:plimsoll/schema-version 2
            :id :pdq-demo-httpd
            :resources [{:id :master :servers 1 :kind :queue}
                        {:id :slave1 :servers 1 :kind :queue}
@@ -330,7 +330,7 @@
             :pdq-version "7.0.0"
             :model "Multiple closed workloads from Arnold Allen Example 6.3.4"}
    :tolerance {:absolute 1.0e-6 :relative 1.0e-6}
-   :model {:cljpdq/schema-version 2
+   :model {:plimsoll/schema-version 2
            :id :pdq-demo-allen
            :resources [{:id :node1 :servers 1 :kind :queue}
                        {:id :node2 :servers 1 :kind :queue}
@@ -376,7 +376,7 @@
             :model "MSC solver load point below thread capacity"
             :requests 10}
    :tolerance {:absolute 1.0e-6 :relative 1.0e-6}
-   :model {:cljpdq/schema-version 2
+   :model {:plimsoll/schema-version 2
            :id :pdq-demo-cloud-10
            :resources [{:id :Threads :servers 300 :kind :msc}]
            :classes [{:id :Requests
@@ -400,7 +400,7 @@
             :model "MSC solver load point just below thread capacity"
             :requests 290}
    :tolerance {:absolute 1.0e-6 :relative 1.0e-6}
-   :model {:cljpdq/schema-version 2
+   :model {:plimsoll/schema-version 2
            :id :pdq-demo-cloud-290
            :resources [{:id :Threads :servers 300 :kind :msc}]
            :classes [{:id :Requests
@@ -424,7 +424,7 @@
             :model "MSC solver load point above thread capacity"
             :requests 310}
    :tolerance {:absolute 1.0e-6 :relative 1.0e-6}
-   :model {:cljpdq/schema-version 2
+   :model {:plimsoll/schema-version 2
            :id :pdq-demo-cloud-310
            :resources [{:id :Threads :servers 300 :kind :msc}]
            :classes [{:id :Requests
@@ -448,7 +448,7 @@
             :model "MSC solver high-load point from cloud.R request sequence"
             :requests 490}
    :tolerance {:absolute 1.0e-6 :relative 1.0e-6}
-   :model {:cljpdq/schema-version 2
+   :model {:plimsoll/schema-version 2
            :id :pdq-demo-cloud-490
            :resources [{:id :Threads :servers 300 :kind :msc}]
            :classes [{:id :Requests

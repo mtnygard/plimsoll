@@ -4,13 +4,13 @@
         org.apache.commons/commons-rng-sampling {:mvn/version "1.7"}}
  :aliases
   {:test {:extra-paths ["test"]
-         :main-opts ["-m" "cljpdq.test-runner"]}
-  :gui {:main-opts ["-m" "cljpdq.gui"]}
-  :study {:main-opts ["-m" "cljpdq.study-runner"]}
-  :solve {:main-opts ["-m" "cljpdq.runner"]}
-  :simulate {:main-opts ["-m" "cljpdq.simulation-runner"]}
+         :main-opts ["-m" "plimsoll.test-runner"]}
+  :gui {:main-opts ["-m" "plimsoll.gui"]}
+  :study {:main-opts ["-m" "plimsoll.study-runner"]}
+  :solve {:main-opts ["-m" "plimsoll.runner"]}
+  :simulate {:main-opts ["-m" "plimsoll.simulation-runner"]}
   :build {:deps {io.github.clojure/tools.build {:mvn/version "0.10.10"}}
           :ns-default build}
   :acceptance {:extra-paths ["test"]
-               :main-opts ["-m" "cljpdq.acceptance-runner"
+               :main-opts ["-m" "plimsoll.acceptance-runner"
                            "test/fixtures/pdq_catalog.edn"]}}}

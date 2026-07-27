@@ -1,6 +1,6 @@
 # PDQ Catalog Acceptance Fixtures
 
-The acceptance harness compares `cljpdq` solver output with numerical results
+The acceptance harness compares Plimsoll solver output with numerical results
 from PDQ catalog examples encoded as EDN.
 
 Run it with:
@@ -28,7 +28,7 @@ test/fixtures/pdq_catalog.edn
             :pdq-version "7.0.0"}
    :tolerance {:absolute 1.0e-6
                :relative 1.0e-6}
-   :model {:cljpdq/schema-version 2
+   :model {:plimsoll/schema-version 2
            :id :example-id
            :resources [{:id :cpu :servers 1 :kind :queue}]
            :classes [{:id :work
@@ -52,7 +52,7 @@ more report fields are parsed.
 3. Capture the PDQ report output and record the source file, PDQ version, and
    command used.
 4. Translate the PDQ model definition into the `:model` EDN shape used by
-   `cljpdq`.
+   Plimsoll.
 5. Copy the numerical PDQ report values into `:expected`.
 6. Run `clojure -M:acceptance`.
 

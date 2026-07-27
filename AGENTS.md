@@ -1,7 +1,7 @@
-# cljpdq Agent Instructions
+# Plimsoll Agent Instructions
 
 For model-authoring tasks, read `docs/agent-quickstart.md` first. Use
-`resources/cljpdq/model-schema-v2.edn` as the field-level contract; do not infer
+`resources/plimsoll/model-schema-v2.edn` as the field-level contract; do not infer
 model keys from UI code.
 
 Preferred workflow:
