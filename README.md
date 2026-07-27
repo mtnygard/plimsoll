@@ -7,14 +7,6 @@ system with ordinary data, solve analytic queueing models, simulate changing
 demand, derive candidate models from bounded telemetry, and inspect the results
 through machine-readable tools or a browser interface.
 
-The name comes from the Plimsoll line: the load line that marks how heavily a
-ship can be loaded while remaining safe under specified conditions. Plimsoll
-applies the same idea to software systems by exposing saturation, bottlenecks,
-headroom, and the effects of changes in load or capacity.
-
-Plimsoll began as a Clojure implementation inspired by Neil Gunther's PDQ and
-has grown into a broader performance-modeling and capacity-analysis workbench.
-
 Its major capabilities are:
 
 1. Analytic queueing-network modeling
