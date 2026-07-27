@@ -15,7 +15,6 @@ Its major capabilities are:
 4. Browser visualization and review
 5. Headless, deterministic, agent-friendly execution
 6. A Clojure library API
-7. PDQ lineage, parity coverage, and references
 
 LLM agents should start with the compact
 [Agent Quickstart](docs/agent-quickstart.md), then use the headless `:solve`
@@ -382,11 +381,7 @@ source distribution, using representative points for plotting and sweep demos.
 See [PDQ Catalog Acceptance Fixtures](docs/acceptance/pdq-catalog-fixtures.md)
 for the fixture schema and maintenance workflow.
 
-### PDQ parity and references
+### PDQ prior art
 
-See [PDQ Parity Plan](docs/pdq-parity-plan.md) for the parity target and
-remaining implementation gaps.
-
-- [Neil Gunther's PDQ distribution page](https://www.perfdynamics.com/Tools/PDQcode.html)
-- PDQ is described there as version 7.0.0 with R and C implementations and
-  legacy Perl, Python, Java, and PHP implementations.
+[Neil Gunther's PDQ distribution](https://www.perfdynamics.com/Tools/PDQcode.html)
+is the prior art and numerical reference for Plimsoll's static solves.
