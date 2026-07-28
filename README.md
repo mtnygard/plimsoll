@@ -106,7 +106,7 @@ study contracts. See the
 [telemetry discovery quickstart](docs/telemetry-model-discovery-quickstart.md).
 For a transparent, analyst-guided Dynatrace export before connector setup, use
 the importable
-[Dynatrace model-extraction notebook](examples/dynatrace/model-extraction-notebook.json).
+[Dynatrace model-extraction notebook](tools/dynatrace/model-extraction-notebook.json).
 
 ## Choose an Example
 
@@ -261,7 +261,7 @@ errors, sanity warnings, and acceptance predicates such as
 `--max-utilization-per-server 0.85`.
 
 See the [Agent Quickstart](docs/agent-quickstart.md) for the concise execution
-contract and `resources/plimsoll/model-schema-v2.edn` for the versioned
+contract and `schemas/plimsoll/model-schema-v2.edn` for the versioned
 machine-readable model schema.
 
 ## Simulate Changing Demand

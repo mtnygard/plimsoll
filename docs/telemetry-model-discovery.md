@@ -115,7 +115,7 @@ study/
   reports/
 ```
 
-Study schema v1 is defined in `resources/plimsoll/study-schema-v1.edn`. Typed
+Study schema v1 is defined in `schemas/plimsoll/study-schema-v1.edn`. Typed
 artifacts use immutable numbered filenames, while imports use content-addressed
 SHA-256 filenames. The artifact boundaries are:
 

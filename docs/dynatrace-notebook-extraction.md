@@ -3,7 +3,7 @@
 The repository includes an importable Dynatrace notebook for analysts who want
 to inspect and download the evidence used to create a Plimsoll model:
 
-[`../examples/dynatrace/model-extraction-notebook.json`](../examples/dynatrace/model-extraction-notebook.json)
+[`../tools/dynatrace/model-extraction-notebook.json`](../tools/dynatrace/model-extraction-notebook.json)
 
 The notebook is an analyst-guided extraction aid. It explains Plimsoll concepts
 before asking the analyst to choose scope, workload classes, resources, routes,
@@ -33,7 +33,7 @@ and compare the round-tripped document before updating the review date.
 1. In Latest Dynatrace, open **Notebooks**.
 2. Select **All notebooks**.
 3. Select **Upload**.
-4. Choose `examples/dynatrace/model-extraction-notebook.json`.
+4. Choose `tools/dynatrace/model-extraction-notebook.json`.
 5. Set the notebook-level timeframe in the header.
 6. Apply a notebook-level segment for the intended system boundary.
 7. Run sections from top to bottom.
@@ -121,4 +121,3 @@ When updating the notebook:
 7. Run the repository test suite.
 8. When tenant access is available, perform an import, query, export, and
    re-import round trip.
-

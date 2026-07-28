@@ -10,7 +10,7 @@ machine-readable execution, and browser-based review.
 
 - [Agent quickstart](docs/agent-quickstart.md): compact model, command, output,
   evaluation order, predicates, and exit codes.
-- [Machine-readable model schema](resources/plimsoll/model-schema-v2.edn): versioned
+- [Machine-readable model schema](schemas/plimsoll/model-schema-v2.edn): versioned
   fields, types, defaults, references, and solver constraints.
 
 ## Deeper references

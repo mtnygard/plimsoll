@@ -23,7 +23,7 @@ Prepare two UTF-8 OTLP JSONL files:
   containing `resourceMetrics`.
 
 Create a mapping profile. Its field contract is
-`resources/plimsoll/otel-mapping-schema-v1.edn`; a runnable example is
+`schemas/plimsoll/otel-mapping-schema-v1.edn`; a runnable example is
 `test/fixtures/otel/mapping.edn`.
 
 ```clojure
@@ -120,7 +120,7 @@ Proposals remain unresolved until an analyst accepts or edits them.
 ## Dynatrace and Prometheus
 
 For an analyst-guided first extraction, import the
-[Dynatrace model-extraction notebook](../examples/dynatrace/model-extraction-notebook.json)
+[Dynatrace model-extraction notebook](../tools/dynatrace/model-extraction-notebook.json)
 into Latest Dynatrace. It provides first-contact Plimsoll guidance, one
 notebook-wide timeframe and segment, DQL sections for topology, workloads,
 spans, mixed deployment capacity, and validation, and explicit download

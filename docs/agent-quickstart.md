@@ -256,7 +256,7 @@ When approximate but exactness is required:
 
 ## Canonical References
 
-- Machine-readable schema: [`../resources/plimsoll/model-schema-v2.edn`](../resources/plimsoll/model-schema-v2.edn)
+- Machine-readable schema: [`../schemas/plimsoll/model-schema-v2.edn`](../schemas/plimsoll/model-schema-v2.edn)
 - Full model guide: [`model-files.md`](model-files.md)
 - Domain examples: [`../examples`](../examples)
 - Core solver behavior: [`../src/plimsoll/core.clj`](../src/plimsoll/core.clj)

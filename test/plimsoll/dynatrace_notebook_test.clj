@@ -4,10 +4,10 @@
             [plimsoll.json :as json])
   (:import [java.util UUID]))
 
-(def notebook-resource "dynatrace/model-extraction-notebook.json")
+(def notebook-path "tools/dynatrace/model-extraction-notebook.json")
 
 (defn- notebook []
-  (some-> notebook-resource io/resource slurp json/decode))
+  (some-> notebook-path io/file slurp json/decode))
 
 (defn- valid-uuid? [value]
   (try
