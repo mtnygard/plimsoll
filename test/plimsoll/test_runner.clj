@@ -3,6 +3,7 @@
             [plimsoll.agent-test]
             [plimsoll.connector-test]
             [plimsoll.core-test]
+            [plimsoll.dynatrace-notebook-test]
             [plimsoll.gui-test]
             [plimsoll.model-test]
             [plimsoll.otel-test]
@@ -17,6 +18,7 @@
   (let [{:keys [fail error]} (test/run-tests 'plimsoll.core-test
                                              'plimsoll.agent-test
                                              'plimsoll.connector-test
+                                             'plimsoll.dynatrace-notebook-test
                                              'plimsoll.gui-test
                                              'plimsoll.model-test
                                              'plimsoll.otel-test

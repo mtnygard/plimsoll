@@ -104,6 +104,9 @@ an operational telemetry service. Dynatrace Grail/Smartscape, Prometheus
 enrichment, and provider-neutral agent proposals use the same evidence and
 study contracts. See the
 [telemetry discovery quickstart](docs/telemetry-model-discovery-quickstart.md).
+For a transparent, analyst-guided Dynatrace export before connector setup, use
+the importable
+[Dynatrace model-extraction notebook](examples/dynatrace/model-extraction-notebook.json).
 
 ## Choose an Example
 

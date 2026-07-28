@@ -119,6 +119,19 @@ Proposals remain unresolved until an analyst accepts or edits them.
 
 ## Dynatrace and Prometheus
 
+For an analyst-guided first extraction, import the
+[Dynatrace model-extraction notebook](../examples/dynatrace/model-extraction-notebook.json)
+into Latest Dynatrace. It provides first-contact Plimsoll guidance, one
+notebook-wide timeframe and segment, DQL sections for topology, workloads,
+spans, mixed deployment capacity, and validation, and explicit download
+instructions. See
+[Dynatrace notebook extraction](dynatrace-notebook-extraction.md) for
+compatibility, query-cost, data-handling, and maintenance guidance.
+
+The notebook is for transparent manual discovery and export. Its downloaded
+files are not automatically consumed by `import-dynatrace`; use the connector
+workflow below when evidence should be normalized directly into a study.
+
 Dynatrace profiles use `:plimsoll.dynatrace/schema-version 1` and query roles
 `:resources`, `:topology`, `:workloads`, and `:demands`. Set
 `PLIMSOLL_DYNATRACE_URL`, `PLIMSOLL_DYNATRACE_CLIENT_ID`, and

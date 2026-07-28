@@ -1,0 +1,439 @@
+{
+  "version": "7",
+  "defaultTimeframe": {
+    "from": "now()-2h",
+    "to": "now()"
+  },
+  "defaultSegments": [],
+  "sections": [
+    {
+      "id": "a881250d-c95c-4ad2-9271-7b933f0cdd91",
+      "type": "markdown",
+      "markdown": "# Plimsoll model extraction\n\nThis notebook is a companion to [Plimsoll](https://github.com/mtnygard/plimsoll), an open-source queueing-network modeling tool for performance and capacity analysis. The public repository contains the current model schema, documentation, examples, solver, and telemetry-discovery workflow.\n\n## Preferred extraction path\n\nPlimsoll's **built-in Dynatrace extractor is the preferred approach**. It runs bounded, read-only DQL through the Dynatrace API, records the exact UTC interval and queries, and normalizes evidence directly into a versioned Plimsoll study.\n\nUse this notebook when an analyst can run DQL in Dynatrace but does not have the API-level authorization or OAuth client credentials required by the built-in extractor. The notebook provides equivalent discovery guidance, but its results must be downloaded and their provenance recorded manually.\n\n## Compatibility\n\n- Dynatrace notebook document schema: **7**\n- Requires: **Latest Dynatrace**, **Grail metrics and spans**, and **Smartscape on Grail**\n- Last documentation review: **2026-07-28**\n- Default timeframe: last two hours; all DQL sections inherit the notebook-level timeframe and segment\n- Metric and attribute availability depends on OneAgent, OpenTelemetry, Kubernetes monitoring, service detection, retention, and permissions in the target environment\n\nIf the notebook imports but a query reports an unknown field or metric, inspect the tenant's semantic dictionary and metric browser, then record any substitution in the extraction manifest.\n\n## Query cost and data handling\n\nDQL span queries can scan billable retained trace data. This example sets a 10 GB read limit per section and disables sampling so incomplete results are visible as warnings rather than silently treated as complete. Start with a narrow segment and short timeframe. Increase limits or divide the extraction into contiguous slices only after reviewing expected query consumption.\n\nRaw spans may contain URLs, database names, host names, messaging destinations, process identifiers, or other operationally sensitive attributes. Store exports according to organizational data-handling rules, remove fields that are not needed for modeling, and never commit tenant extracts or credentials to this repository.\n\nPlimsoll represents a running system as a **queueing network**. Work arrives, visits one or more capacity-constrained resources, may wait when those resources are busy, receives service, and eventually completes. A useful model needs four kinds of evidence:\n\n- **Workload classes**: categories of work that behave similarly, such as checkout requests or invoice jobs.\n- **Resources**: places where work can consume limited capacity, such as an application worker pool, database, CPU pool, or message consumer group.\n- **Routing and demand**: which resources each class visits, how often it visits them, and how much service it needs at each visit.\n- **Capacity**: how many equivalent units can serve work in parallel.\n\nThis notebook does not decide the model automatically. It creates an evidence package from which those decisions can be made and reviewed.\n\n## Before running any query\n\n1. Set the **notebook timeframe** in the notebook header. Every DQL section inherits that one timeframe.\n2. Prefer a representative 30–120 minute interval. “Representative” means it resembles the operating condition you want the eventual model to predict. A first baseline is easiest to interpret when traffic, deployment count, and software version are reasonably steady and the interval excludes deployments, incidents, warm-up, and autoscaling transitions. If a transition is the behavior you want to study, retain it but label it as a separate scenario rather than averaging it into a steady baseline.\n3. Apply a notebook-level **segment** if one exists for the target environment or application. A segment limits every query to the same system boundary—for example, production in one region. The boundary should include all internal services and dependencies whose capacity you want Plimsoll to explain. Calls outside that boundary can later be represented as external delay resources.\n4. Use the same timeframe and segment for every section. Otherwise counts, routes, and capacity will describe different systems and cannot be combined safely.\n5. Run sections from top to bottom. Empty results mean “not observed,” “not instrumented,” or “not applicable.” They do not mean a capacity of zero.\n6. Download tabular results as **CSV (raw)**. Download timeseries and raw spans as **JSON** when possible so arrays, units, identifiers, and nulls are preserved.\n\n## Suggested output names\n\n- `00-observation-window.json`\n- `01-service-inventory.csv`\n- `02-service-call-topology.csv`\n- `03-service-deployment-map.csv`\n- `04-vertical-topology.csv`\n- `05-endpoint-workload.json`\n- `06-service-workload.json`\n- `07-trace-coverage.csv`\n- `08-spans.json`\n- `09-k8s-ready-pods.json`\n- `10-k8s-desired-pods.json`\n- `11-k8s-workload-cpu.json`\n- `12-k8s-node-capacity.json`\n- `13-host-capacity.json`\n- `14-k8s-saturation.json`\n- `15-validation.json`\n\nCreate a separate manifest containing the Dynatrace environment, timezone, exact UTC timestamps, selected segment, deployment version, known sampling, omitted services, analyst changes to supplied queries, and analyst notes. This provenance makes the future model reproducible and prevents values from one operating condition being mistaken for another."
+    },
+    {
+      "id": "28b99fd0-20a2-4006-a3be-2a4b69e99372",
+      "type": "markdown",
+      "markdown": "## 0. Confirm the observation window\n\nA Plimsoll model uses rates and times in consistent units. The observation window supplies the denominator for those rates: for example, 72,000 root requests during 3,600 seconds corresponds to 20 requests per second.\n\nRun this first and inspect `timeframe` and `interval`. The query returns the raw one-minute request-count array so the downloaded result preserves the exact window inherited from the notebook. Record the start, end, duration, and timezone in the manifest.\n\nIf there are no request metrics, first confirm the segment and timeframe. Do not continue by treating the missing series as zero traffic."
+    },
+    {
+      "id": "e2b7ea9c-116e-41d2-8e2d-64ee51602329",
+      "type": "dql",
+      "title": "00-observation-window.json",
+      "height": 320,
+      "showInput": true,
+      "state": {
+        "input": {
+          "value": "timeseries request_count = sum(dt.service.request.count), interval:1m\n| fields timeframe, interval, request_count"
+        },
+        "visualization": "table",
+        "visualizationSettings": {
+          "autoSelectVisualization": true,
+          "chartSettings": {}
+        },
+        "querySettings": {
+          "maxResultRecords": 1000,
+          "defaultScanLimitGbytes": 10,
+          "maxResultMegaBytes": 20,
+          "defaultSamplingRatio": 10,
+          "enableSampling": false
+        }
+      }
+    },
+    {
+      "id": "8cd3401c-2802-4298-9260-13a85620c63b",
+      "type": "markdown",
+      "markdown": "## 1. Discover the modeled scope\n\nThe next four sections inventory the system before any modeling choices are made.\n\nA Plimsoll **resource** is a capacity-constrained service center, not necessarily a Dynatrace entity. Sometimes one Dynatrace service is a good resource. Sometimes several services share one worker or CPU pool and should be one resource. Sometimes one service contains two independently constrained pools and should become two resources. Use this inventory to locate candidates; make the final boundary decision only after capacity and trace evidence are available.\n\nA **workload class** is a group of requests or jobs that has a common arrival mechanism and sufficiently similar routing and demand. Two endpoints that visit different databases should usually be different classes even if they belong to the same service. Many nearly identical endpoints may be grouped to keep the model understandable.\n\nA class **route** is the ordered list of modeled resources it visits. The call-topology query shows possible caller/callee relationships, but it does not prove that every request follows every edge or establish a single order. Trace trees provide that evidence later.\n\nReview the inventory and confirm that likely entry services, databases, queues, external dependencies, and mixed deployment styles are represented. Record missing or uninstrumented dependencies. Service names are human-readable labels; preserve Smartscape IDs as stable join keys."
+    },
+    {
+      "id": "ab6a9d50-3d14-4f16-9e0b-363bb93ce898",
+      "type": "dql",
+      "title": "01-service-inventory.csv",
+      "height": 420,
+      "showInput": true,
+      "state": {
+        "input": {
+          "value": "smartscapeNodes \"SERVICE\"\n| fields service_id = id,\n         service_name = name,\n         service_type = type,\n         tags,\n         k8s.cluster.name,\n         k8s.namespace.name,\n         k8s.workload.name,\n         k8s.workload.kind,\n         aws.account.id,\n         aws.region,\n         azure.subscription,\n         azure.location,\n         gcp.project.id,\n         gcp.region\n| sort service_name"
+        },
+        "visualization": "table",
+        "visualizationSettings": {
+          "autoSelectVisualization": true,
+          "chartSettings": {}
+        },
+        "querySettings": {
+          "maxResultRecords": 10000,
+          "defaultScanLimitGbytes": 10,
+          "maxResultMegaBytes": 20,
+          "defaultSamplingRatio": 10,
+          "enableSampling": false
+        }
+      }
+    },
+    {
+      "id": "10b24eb2-e67a-4ff2-9a5f-5b454b934ee8",
+      "type": "dql",
+      "title": "02-service-call-topology.csv",
+      "height": 420,
+      "showInput": true,
+      "state": {
+        "input": {
+          "value": "smartscapeEdges \"calls\"\n| filter source_type == \"SERVICE\" and target_type == \"SERVICE\"\n| fields caller_service_id = source_id,\n         caller_service_name = getNodeName(source_id),\n         called_service_id = target_id,\n         called_service_name = getNodeName(target_id),\n         relationship = type\n| sort caller_service_name, called_service_name"
+        },
+        "visualization": "table",
+        "visualizationSettings": {
+          "autoSelectVisualization": true,
+          "chartSettings": {}
+        },
+        "querySettings": {
+          "maxResultRecords": 20000,
+          "defaultScanLimitGbytes": 10,
+          "maxResultMegaBytes": 20,
+          "defaultSamplingRatio": 10,
+          "enableSampling": false
+        }
+      }
+    },
+    {
+      "id": "5201bbde-f461-4258-ac52-2c06ad270c68",
+      "type": "dql",
+      "title": "03-service-deployment-map.csv",
+      "height": 420,
+      "showInput": true,
+      "state": {
+        "input": {
+          "value": "smartscapeEdges \"runs_on\", \"belongs_to\"\n| filter source_type == \"SERVICE\"\n| fields service_id = source_id,\n         service_name = getNodeName(source_id),\n         relationship = type,\n         deployment_id = target_id,\n         deployment_type = target_type,\n         deployment_name = getNodeName(target_id)\n| sort service_name, deployment_type, deployment_name"
+        },
+        "visualization": "table",
+        "visualizationSettings": {
+          "autoSelectVisualization": true,
+          "chartSettings": {}
+        },
+        "querySettings": {
+          "maxResultRecords": 20000,
+          "defaultScanLimitGbytes": 10,
+          "maxResultMegaBytes": 20,
+          "defaultSamplingRatio": 10,
+          "enableSampling": false
+        }
+      }
+    },
+    {
+      "id": "72646500-5b7d-43b8-8dd2-69e174c41e92",
+      "type": "dql",
+      "title": "04-vertical-topology.csv",
+      "height": 420,
+      "showInput": true,
+      "state": {
+        "input": {
+          "value": "smartscapeEdges \"runs_on\", \"belongs_to\"\n| fields relationship = type,\n         source_id,\n         source_type,\n         source_name = getNodeName(source_id),\n         target_id,\n         target_type,\n         target_name = getNodeName(target_id)\n| sort source_type, source_name, relationship, target_type, target_name"
+        },
+        "visualization": "table",
+        "visualizationSettings": {
+          "autoSelectVisualization": true,
+          "chartSettings": {}
+        },
+        "querySettings": {
+          "maxResultRecords": 50000,
+          "defaultScanLimitGbytes": 10,
+          "maxResultMegaBytes": 100,
+          "defaultSamplingRatio": 10,
+          "enableSampling": false
+        }
+      }
+    },
+    {
+      "id": "b0f8c794-1c9f-48bf-8362-8826b0b0dfe1",
+      "type": "markdown",
+      "markdown": "## 2. Extract workload rates and observed latency\n\nMost request-driven production systems use **open workload classes**. “Open” means work arrives from outside at a rate that does not depend on how many earlier requests are still present. Plimsoll represents this with `:arrival-rate`.\n\nA **closed workload class** instead has a fixed population that repeatedly submits work, waits for completion, thinks or pauses, and submits again. Load-test virtual users and fixed worker populations are common examples. Closed classes use `:customers` and `:think-time`, not an externally measured arrival rate. Do not classify ordinary API traffic as closed merely because the system has a concurrency limit.\n\nThe endpoint query is the starting point for choosing classes. Treat an endpoint as a separate candidate class when it has a materially different route, service demand, priority, arrival pattern, or performance objective. Group endpoints when those properties are similar and the grouping remains meaningful to stakeholders. Document every grouping rule so it can be reproduced.\n\nFor an open class, calculate arrival rate from **entry or root requests divided by elapsed time**. A root request is the request by which work enters the modeled boundary. Internal calls are visits caused by that work, not new external arrivals. Summing root and internal requests would double-count load.\n\nObserved response time is retained for later validation. It is not service time: response time includes time actually receiving service plus time waiting in queues, making downstream calls, performing network I/O, and experiencing contention."
+    },
+    {
+      "id": "1d69a2f3-29c1-4260-bbc6-9174fa14cb49",
+      "type": "dql",
+      "title": "05-endpoint-workload.json",
+      "height": 480,
+      "showInput": true,
+      "state": {
+        "input": {
+          "value": "timeseries {\n    request_count = sum(dt.service.request.count),\n    response_time_avg = avg(dt.service.request.response_time),\n    response_time_p50 = percentile(dt.service.request.response_time, 50),\n    response_time_p95 = percentile(dt.service.request.response_time, 95),\n    failure_count = sum(dt.service.request.failure_count, default:0)\n  },\n  interval:1m,\n  by:{dt.smartscape.service, endpoint.name}\n| fieldsAdd service_name = getNodeName(dt.smartscape.service)\n| fields dt.smartscape.service,\n         service_name,\n         endpoint.name,\n         timeframe,\n         interval,\n         request_count,\n         response_time_avg,\n         response_time_p50,\n         response_time_p95,\n         failure_count\n| sort service_name, endpoint.name"
+        },
+        "visualization": "table",
+        "visualizationSettings": {
+          "autoSelectVisualization": true,
+          "chartSettings": {}
+        },
+        "querySettings": {
+          "maxResultRecords": 50000,
+          "defaultScanLimitGbytes": 10,
+          "maxResultMegaBytes": 100,
+          "defaultSamplingRatio": 10,
+          "enableSampling": false
+        }
+      }
+    },
+    {
+      "id": "7aca1569-8f2b-4199-89ca-b14256c84186",
+      "type": "dql",
+      "title": "06-service-workload.json",
+      "height": 480,
+      "showInput": true,
+      "state": {
+        "input": {
+          "value": "timeseries {\n    request_count = sum(dt.service.request.count),\n    response_time_avg = avg(dt.service.request.response_time),\n    response_time_p95 = percentile(dt.service.request.response_time, 95),\n    failure_count = sum(dt.service.request.failure_count, default:0)\n  },\n  interval:1m,\n  by:{dt.smartscape.service}\n| fieldsAdd service_name = getNodeName(dt.smartscape.service)\n| fields dt.smartscape.service,\n         service_name,\n         timeframe,\n         interval,\n         request_count,\n         response_time_avg,\n         response_time_p95,\n         failure_count\n| sort service_name"
+        },
+        "visualization": "table",
+        "visualizationSettings": {
+          "autoSelectVisualization": true,
+          "chartSettings": {}
+        },
+        "querySettings": {
+          "maxResultRecords": 20000,
+          "defaultScanLimitGbytes": 10,
+          "maxResultMegaBytes": 100,
+          "defaultSamplingRatio": 10,
+          "enableSampling": false
+        }
+      }
+    },
+    {
+      "id": "48106f3a-4482-457d-97ef-9c112813d909",
+      "type": "markdown",
+      "markdown": "## 3. Check trace coverage and export spans\n\nA trace is a tree of spans describing one request’s work across services. Preserve `trace.id`, `span.id`, and `span.parent_id` so that tree can be reconstructed outside Dynatrace.\n\nFor each candidate class, traces provide three modeling concepts:\n\n- **Route**: the ordered modeled resources encountered by a request.\n- **Visits**: the average number of times one completed root request uses a resource. If 100 checkout requests create 240 database operations, the estimated database visits are 2.4 per checkout.\n- **Service time per visit**: time during which the resource is actively serving one visit, excluding time attributed to child resources and, where possible, queueing or unrelated waiting.\n\nPlimsoll combines the last two as **service demand**: `demand = visits × service-time`. A request that visits a resource twice for 4 ms per visit has 8 ms of demand at that resource.\n\nBefore downloading spans, inspect the coverage summary. Low trace coverage does not necessarily invalidate the study, but the trace sample must represent ordinary requests across workload classes. If full output exceeds notebook limits, filter by one class at a time, divide the timeframe into contiguous slices, or use the Grail DQL Query API. Do not select only slow traces; doing so systematically overestimates demand.\n\nSpan `duration` is inclusive elapsed time and can contain child work and waiting. Prefer exclusive processing time derived by subtracting child intervals, or `span.timing.cpu` when CPU demand is the modeled resource and that field is available. Never copy inclusive span duration directly into Plimsoll `:service-time` without documenting and validating the approximation.\n\nParallel branches need special care: elapsed parent time is not the sum of overlapping child durations. Preserve timestamps so overlapping intervals can be detected."
+    },
+    {
+      "id": "38342425-dd22-4ead-9f19-e08d018137cc",
+      "type": "dql",
+      "title": "07-trace-coverage.csv",
+      "height": 420,
+      "showInput": true,
+      "state": {
+        "input": {
+          "value": "fetch spans\n| summarize spans = count(),\n            traces = countDistinct(trace.id),\n            spans_with_cpu_timing = countIf(isNotNull(span.timing.cpu)),\n            by:{dt.smartscape.service, dt.service.name, span.kind}\n| fields service_id = dt.smartscape.service,\n         service_name = coalesce(getNodeName(dt.smartscape.service), dt.service.name),\n         span.kind,\n         spans,\n         traces,\n         spans_with_cpu_timing\n| sort service_name, span.kind"
+        },
+        "visualization": "table",
+        "visualizationSettings": {
+          "autoSelectVisualization": true,
+          "chartSettings": {}
+        },
+        "querySettings": {
+          "maxResultRecords": 20000,
+          "defaultScanLimitGbytes": 10,
+          "maxResultMegaBytes": 50,
+          "defaultSamplingRatio": 10,
+          "enableSampling": false
+        }
+      }
+    },
+    {
+      "id": "e5ae4bdb-8035-4b2a-a8d3-591c5be1b92b",
+      "type": "dql",
+      "title": "08-spans.json",
+      "height": 520,
+      "showInput": true,
+      "state": {
+        "input": {
+          "value": "fetch spans\n| fields timestamp,\n         start_time,\n         end_time,\n         duration,\n         trace.id,\n         span.id,\n         span.parent_id,\n         span.kind,\n         span.name,\n         dt.smartscape.service,\n         dt.service.name,\n         endpoint.name,\n         span.timing.cpu,\n         db.system,\n         db.namespace,\n         server.address,\n         messaging.system,\n         messaging.destination.name,\n         k8s.cluster.name,\n         k8s.namespace.name,\n         k8s.workload.kind,\n         k8s.workload.name,\n         k8s.pod.name,\n         process.pid,\n         host.name\n| sort trace.id, start_time"
+        },
+        "visualization": "table",
+        "visualizationSettings": {
+          "autoSelectVisualization": false,
+          "chartSettings": {}
+        },
+        "querySettings": {
+          "maxResultRecords": 50000,
+          "defaultScanLimitGbytes": 10,
+          "maxResultMegaBytes": 100,
+          "defaultSamplingRatio": 10,
+          "enableSampling": false
+        }
+      }
+    },
+    {
+      "id": "4eb78d11-432f-4ab6-b708-35e125d6c558",
+      "type": "markdown",
+      "markdown": "## 4. Extract capacity and parallelism\n\nIn Plimsoll, `:servers` means the number of **equivalent units that can serve the same resource in parallel**. It does not automatically mean hosts, CPU cores, pods, or processes. The correct unit depends on where requests actually wait.\n\nExamples:\n\n- If requests are load-balanced across four equivalent single-worker processes, four may be the server count.\n- If one process has a pool of 32 equivalent request workers and requests queue for that pool, 32 may be the server count.\n- If many workers contend for one serialized database connection, the effective server count at that resource may be one.\n- A CPU resource may use available cores as parallel servers when CPU contention is what the resource represents.\n\nChoose a server unit that is homogeneous: each unit should perform the same kind of work with approximately comparable capacity and demand. If units differ materially, model separate resources or document an explicit equivalent-capacity conversion.\n\nCapacity is deployment-specific. The Kubernetes sections return only Kubernetes workloads; non-Kubernetes services are omitted rather than returned as zero. Use the service-deployment and vertical-topology extracts to classify every service.\n\nFor a service with one equivalent request-processing unit per ready pod, ready pods are an initial candidate for `:servers`. This is only a starting assumption: verify whether each pod has one worker, a worker pool, CPU throttling, or another internal bottleneck. **Desired pods** are the count requested by the controller; **ready pods** are the instances available to serve. Use ready pods for observed capacity and desired pods to detect scaling intent or shortfall.\n\nFor VM, bare-metal, container-only, PaaS, serverless, database, and messaging resources, supplement this notebook with technology-specific concurrency such as process instances, worker threads, connection pools, reserved concurrency, consumer concurrency, partitions, or database nodes.\n\nIf one logical service runs on Kubernetes and VMs, add their counts only when they receive the same class of work through the same load-balancing mechanism and have comparable per-unit capacity. Otherwise retain separate resources, such as `:checkout/k8s` and `:checkout/vm`."
+    },
+    {
+      "id": "561c75a8-18a7-46d7-916f-79d9242e791b",
+      "type": "dql",
+      "title": "09-k8s-ready-pods.json",
+      "height": 480,
+      "showInput": true,
+      "state": {
+        "input": {
+          "value": "timeseries ready_pods = sum(dt.kubernetes.pods, rollup:avg),\n  interval:1m,\n  filter:{\n    pod_phase != \"Failed\"\n    and pod_phase != \"Succeeded\"\n    and pod_condition == \"Ready\"\n    and pod_status != \"Terminating\"\n  },\n  by:{\n    k8s.cluster.name,\n    k8s.namespace.name,\n    k8s.workload.kind,\n    k8s.workload.name\n  }\n| fields k8s.cluster.name,\n         k8s.namespace.name,\n         k8s.workload.kind,\n         k8s.workload.name,\n         timeframe,\n         interval,\n         ready_pods\n| sort k8s.cluster.name, k8s.namespace.name, k8s.workload.name"
+        },
+        "visualization": "lineChart",
+        "visualizationSettings": {
+          "autoSelectVisualization": true,
+          "chartSettings": {}
+        },
+        "querySettings": {
+          "maxResultRecords": 20000,
+          "defaultScanLimitGbytes": 10,
+          "maxResultMegaBytes": 100,
+          "defaultSamplingRatio": 10,
+          "enableSampling": false
+        }
+      }
+    },
+    {
+      "id": "b82be07a-6df0-43cb-97d8-e52a29a12aa1",
+      "type": "dql",
+      "title": "10-k8s-desired-pods.json",
+      "height": 480,
+      "showInput": true,
+      "state": {
+        "input": {
+          "value": "timeseries desired_pods = max(dt.kubernetes.workload.pods_desired, rollup:avg),\n  interval:1m,\n  by:{\n    k8s.cluster.name,\n    k8s.namespace.name,\n    k8s.workload.kind,\n    k8s.workload.name\n  }\n| fields k8s.cluster.name,\n         k8s.namespace.name,\n         k8s.workload.kind,\n         k8s.workload.name,\n         timeframe,\n         interval,\n         desired_pods\n| sort k8s.cluster.name, k8s.namespace.name, k8s.workload.name"
+        },
+        "visualization": "lineChart",
+        "visualizationSettings": {
+          "autoSelectVisualization": true,
+          "chartSettings": {}
+        },
+        "querySettings": {
+          "maxResultRecords": 20000,
+          "defaultScanLimitGbytes": 10,
+          "maxResultMegaBytes": 100,
+          "defaultSamplingRatio": 10,
+          "enableSampling": false
+        }
+      }
+    },
+    {
+      "id": "7cb21c33-2d5a-4bd3-8936-0aa508c09ea8",
+      "type": "dql",
+      "title": "11-k8s-workload-cpu.json",
+      "height": 520,
+      "showInput": true,
+      "state": {
+        "input": {
+          "value": "timeseries {\n    cpu_limits = sum(dt.kubernetes.container.limits_cpu, rollup:avg),\n    cpu_requests = sum(dt.kubernetes.container.requests_cpu, rollup:avg),\n    cpu_usage = sum(dt.kubernetes.container.cpu_usage, rollup:avg),\n    cpu_throttled = sum(dt.kubernetes.container.cpu_throttled, rollup:avg)\n  },\n  interval:1m,\n  by:{\n    k8s.cluster.name,\n    k8s.namespace.name,\n    k8s.workload.kind,\n    k8s.workload.name\n  }\n| fieldsAdd cpu_limit_utilization = if(cpu_limits[] > 0, cpu_usage[] / cpu_limits[] * 100.0, else:null)\n| fields k8s.cluster.name,\n         k8s.namespace.name,\n         k8s.workload.kind,\n         k8s.workload.name,\n         timeframe,\n         interval,\n         cpu_limits,\n         cpu_requests,\n         cpu_usage,\n         cpu_throttled,\n         cpu_limit_utilization\n| sort k8s.cluster.name, k8s.namespace.name, k8s.workload.name"
+        },
+        "visualization": "lineChart",
+        "visualizationSettings": {
+          "autoSelectVisualization": true,
+          "chartSettings": {}
+        },
+        "querySettings": {
+          "maxResultRecords": 20000,
+          "defaultScanLimitGbytes": 10,
+          "maxResultMegaBytes": 100,
+          "defaultSamplingRatio": 10,
+          "enableSampling": false
+        }
+      }
+    },
+    {
+      "id": "ccdd54d9-956d-4fd2-80ba-577185c04315",
+      "type": "dql",
+      "title": "12-k8s-node-capacity.json",
+      "height": 520,
+      "showInput": true,
+      "state": {
+        "input": {
+          "value": "timeseries {\n    cpu_allocatable = min(dt.kubernetes.node.cpu_allocatable, rollup:avg),\n    memory_allocatable = min(dt.kubernetes.node.memory_allocatable, rollup:avg),\n    pods_allocatable = min(dt.kubernetes.node.pods_allocatable, rollup:avg)\n  },\n  interval:1m,\n  by:{dt.smartscape.k8s_cluster, dt.smartscape.k8s_node}\n| fieldsAdd cluster_name = getNodeName(dt.smartscape.k8s_cluster),\n            node_name = getNodeName(dt.smartscape.k8s_node)\n| fields dt.smartscape.k8s_cluster,\n         cluster_name,\n         dt.smartscape.k8s_node,\n         node_name,\n         timeframe,\n         interval,\n         cpu_allocatable,\n         memory_allocatable,\n         pods_allocatable\n| sort cluster_name, node_name"
+        },
+        "visualization": "lineChart",
+        "visualizationSettings": {
+          "autoSelectVisualization": true,
+          "chartSettings": {}
+        },
+        "querySettings": {
+          "maxResultRecords": 20000,
+          "defaultScanLimitGbytes": 10,
+          "maxResultMegaBytes": 100,
+          "defaultSamplingRatio": 10,
+          "enableSampling": false
+        }
+      }
+    },
+    {
+      "id": "0b5334eb-9521-43ee-9282-f6773181b817",
+      "type": "dql",
+      "title": "13-host-capacity.json",
+      "height": 520,
+      "showInput": true,
+      "state": {
+        "input": {
+          "value": "timeseries {\n    cpu_usage_avg = avg(dt.host.cpu.usage),\n    cpu_usage_max = max(dt.host.cpu.usage)\n  },\n  interval:1m,\n  by:{dt.smartscape.host}\n| fieldsAdd host_name = getNodeName(dt.smartscape.host),\n            cpu_cores = getNodeField(dt.smartscape.host, \"cores\")\n| fields dt.smartscape.host,\n         host_name,\n         cpu_cores,\n         timeframe,\n         interval,\n         cpu_usage_avg,\n         cpu_usage_max\n| sort host_name"
+        },
+        "visualization": "lineChart",
+        "visualizationSettings": {
+          "autoSelectVisualization": true,
+          "chartSettings": {}
+        },
+        "querySettings": {
+          "maxResultRecords": 20000,
+          "defaultScanLimitGbytes": 10,
+          "maxResultMegaBytes": 100,
+          "defaultSamplingRatio": 10,
+          "enableSampling": false
+        }
+      }
+    },
+    {
+      "id": "d06ab25d-e8d5-4f59-b556-d004df486997",
+      "type": "markdown",
+      "markdown": "## 5. Check saturation and observation quality\n\nA queueing model separates **service demand** from **waiting time**. That separation is easiest when the baseline window is stable and resources are not saturated.\n\nA resource is saturated when offered work equals or exceeds its sustainable service capacity. Near saturation, small demand changes can create large queues and response-time increases. CPU throttling, sustained utilization near capacity, growing queue depth, or a gap between desired and ready replicas are warning signs.\n\n“Stable” here means that queues are not growing without bound under the observed arrival rates and capacity. It does not mean every metric is flat. A window can have ordinary variation and still represent a stable operating regime.\n\nIf capacity changes during the interval—for example, an autoscaler moves from four to eight pods—the interval contains two different queueing systems. Split it into separate pre-scale and post-scale baselines unless the eventual goal is a time-varying simulation.\n\nRetain saturated or transitional windows when they are intentional scenarios, but label them clearly. Do not estimate service time by copying their elevated response time, because much of that elevation may be waiting rather than active service."
+    },
+    {
+      "id": "e62c408a-a400-4fd5-aa3d-f260caad00fe",
+      "type": "dql",
+      "title": "14-k8s-saturation.json",
+      "height": 520,
+      "showInput": true,
+      "state": {
+        "input": {
+          "value": "timeseries {\n    cpu_usage = sum(dt.kubernetes.container.cpu_usage, rollup:avg),\n    cpu_limits = sum(dt.kubernetes.container.limits_cpu, rollup:avg),\n    cpu_throttled = sum(dt.kubernetes.container.cpu_throttled, rollup:avg),\n    memory_working_set = sum(dt.kubernetes.container.memory_working_set, rollup:avg),\n    memory_limits = sum(dt.kubernetes.container.limits_memory, rollup:avg),\n    restarts = sum(dt.kubernetes.container.restarts, default:0.0, rollup:avg),\n    oom_kills = sum(dt.kubernetes.container.oom_kills, default:0.0, rollup:avg)\n  },\n  interval:1m,\n  by:{k8s.cluster.name, k8s.namespace.name, k8s.workload.kind, k8s.workload.name}\n| fieldsAdd cpu_limit_percent = if(cpu_limits[] > 0, cpu_usage[] / cpu_limits[] * 100.0, else:null),\n            memory_limit_percent = if(memory_limits[] > 0, memory_working_set[] / memory_limits[] * 100.0, else:null)\n| fields k8s.cluster.name,\n         k8s.namespace.name,\n         k8s.workload.kind,\n         k8s.workload.name,\n         timeframe,\n         interval,\n         cpu_limit_percent,\n         cpu_throttled,\n         memory_limit_percent,\n         restarts,\n         oom_kills\n| sort k8s.cluster.name, k8s.namespace.name, k8s.workload.name"
+        },
+        "visualization": "lineChart",
+        "visualizationSettings": {
+          "autoSelectVisualization": true,
+          "chartSettings": {}
+        },
+        "querySettings": {
+          "maxResultRecords": 20000,
+          "defaultScanLimitGbytes": 10,
+          "maxResultMegaBytes": 100,
+          "defaultSamplingRatio": 10,
+          "enableSampling": false
+        }
+      }
+    },
+    {
+      "id": "18b89bc5-f1c7-4701-8e19-9b166115fa37",
+      "type": "markdown",
+      "markdown": "## 6. Export validation evidence\n\n**Parameter estimation** uses telemetry to choose arrival rates, visits, service times, and capacity. **Validation** asks whether the completed model reproduces observations it was intended to explain. Keeping a validation extract separate reduces the risk of declaring success merely because the same metric was copied directly into both the model and the expected result.\n\nAfter constructing and solving the model, compare modeled and observed throughput and mean response time for the same workload classes, timeframe, capacity, and time unit. Investigate discrepancies rather than tuning blindly: they may reveal missing resources, incorrect class grouping, trace sampling bias, inclusive timing, or changing capacity.\n\nDefine workload classes before final validation. If one class contains several endpoints, sum their request counts and compute request-weighted mean latency so high-volume endpoints contribute proportionally. Preserve p95 as diagnostic evidence, but remember that the analytic Plimsoll result is primarily a mean-value model; p95 is not directly comparable to modeled mean response time.\n\nA **response-time SLA** is a target the system is required to meet. It should come from an SLO, contract, or engineering objective. The observed p95 describes what happened and must not automatically become the SLA."
+    },
+    {
+      "id": "45863063-f338-4a34-9705-08f277cdc667",
+      "type": "dql",
+      "title": "15-validation.json",
+      "height": 520,
+      "showInput": true,
+      "state": {
+        "input": {
+          "value": "timeseries {\n    completed_requests = sum(dt.service.request.count),\n    observed_response_time_avg = avg(dt.service.request.response_time),\n    observed_response_time_p95 = percentile(dt.service.request.response_time, 95),\n    observed_failures = sum(dt.service.request.failure_count, default:0)\n  },\n  interval:1m,\n  by:{dt.smartscape.service, endpoint.name}\n| fieldsAdd service_name = getNodeName(dt.smartscape.service)\n| fields service_id = dt.smartscape.service,\n         service_name,\n         endpoint.name,\n         timeframe,\n         interval,\n         completed_requests,\n         observed_response_time_avg,\n         observed_response_time_p95,\n         observed_failures\n| sort service_name, endpoint.name"
+        },
+        "visualization": "table",
+        "visualizationSettings": {
+          "autoSelectVisualization": true,
+          "chartSettings": {}
+        },
+        "querySettings": {
+          "maxResultRecords": 50000,
+          "defaultScanLimitGbytes": 10,
+          "maxResultMegaBytes": 100,
+          "defaultSamplingRatio": 10,
+          "enableSampling": false
+        }
+      }
+    },
+    {
+      "id": "e62c408a-a400-4fd5-aa3d-f260caad00ff",
+      "type": "markdown",
+      "markdown": "## 7. Translate extracts into a first Plimsoll model\n\nBuild the first model in small, reviewable decisions:\n\n1. **Choose the system boundary.** Include resources whose capacity and queueing the model should explain. Represent out-of-scope latency as an explicit delay resource when it is material rather than silently dropping it.\n2. **Choose workload classes.** Start with externally visible entry endpoints or job types. Split classes when routing or demand differs materially; group them when their behavior is similar enough that one average remains meaningful.\n3. **Choose resources.** A resource should correspond to a place where work receives service and may contend with other work. Avoid creating a resource solely because a box appears in topology.\n4. **Reconstruct routes and visits.** Use trace parent/child relationships and timestamps, then map detailed spans onto the chosen resource IDs. A Plimsoll route lists each demanded resource once; repeated use is represented by `:visits`, not duplicate route entries.\n5. **Estimate service time.** Use exclusive per-visit processing evidence in one consistent time unit. Seconds are often convenient because arrival rates are commonly expressed per second.\n6. **Assign server counts.** Use the number of equivalent parallel service units observed during the same interval. Split the interval or use simulation inputs if capacity changes.\n7. **Add validation targets.** Keep observed mean response time and throughput outside the parameter calculation, then compare them with the solved result.\n\nMap evidence as follows:\n\n| Plimsoll field | Meaning and evidence |\n|---|---|\n| `:resources` | Capacity-constrained service centers chosen from topology, configuration, and queueing behavior |\n| `:servers` | Equivalent parallel units serving one resource |\n| open `:classes` | External arrivals such as API requests or independently arriving messages |\n| closed `:classes` | Fixed populations such as virtual users or circulating workers |\n| `:arrival-rate` | Root arrivals divided by elapsed time, per model time unit |\n| `:customers` | Fixed population size for a closed class |\n| `:think-time` | Average delay before a closed customer submits its next request |\n| `:route` | Ordered vector containing each demanded resource once |\n| `:visits` | Mean number of uses of a resource per completed class request |\n| `:service-time` | Mean exclusive processing time per visit |\n| `:response-time-sla` | Required target from an SLO or engineering objective |\n\nFor every class-resource pair, `demand = visits × service-time`. Keep all rates and times consistent. If the model time unit is seconds, convert microseconds and milliseconds before writing the EDN model.\n\nIf one logical service runs on heterogeneous platforms, combine server counts only when instances perform equivalent work, share load balancing, and have comparable capacity and demand. Otherwise create distinct resources such as `:checkout/k8s` and `:checkout/vm`.\n\nBefore reporting performance, validate and solve the schema-v2 EDN model with:\n\n```text\nclojure -M:solve --model PATH --format json --view summary\n```\n\nRead the result in this order:\n\n1. `valid`: if false, fix model structure or units before interpreting metrics.\n2. `stable`: if false, offered load exceeds sustainable capacity somewhere and queueing results may be unbounded.\n3. `approximate`: if true, report results as estimates rather than exact analytic values.\n4. `warnings` and `checks`: investigate saturation, high utilization, unused resources, zero throughput, and failed acceptance criteria.\n5. Only then interpret the bottleneck, throughput, and response time."
+    }
+  ]
+}
