@@ -55,6 +55,25 @@
     (is (:saturated payment))
     (is (nil? (get-in payment [:metrics :queueLength])))))
 
+(deftest layered-example-projects-task-resource-and-call-topology
+  (let [model (gui/read-model "examples/multitier-travel-search.edn")
+        solution (pdq/solve model)
+        graph (gui/graph-data model solution)
+        edge-task (some #(when (= "edge-handlers" (:id %)) %) (:nodes graph))
+        workload-edge (some #(when (= "workload-entry-mobile-sessions" (:id %)) %)
+                            (:edges graph))]
+    (is (= "layered" (get-in graph [:model :type])))
+    (is (= "layered-fixed-point" (get-in graph [:model :method])))
+    (is (= 18 (count (:nodes graph))))
+    (is (= "task" (:kind edge-task)))
+    (is (= 96 (:servers edge-task)))
+    (is (number? (get-in edge-task [:metrics :utilizationPerServer])))
+    (is (= "edge-handlers" (:target workload-edge)))
+    (is (some #(and (= "search-handlers" (:source %))
+                    (= "pricing-handlers" (:target %))
+                    (= "synchronous" (:label %)))
+              (:edges graph)))))
+
 (deftest editable-parameters-preserve-shape-and-drive-sla-feedback
   (let [model (pdq/model :editable
                          [(pdq/resource :cpu)]

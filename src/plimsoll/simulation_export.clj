@@ -29,16 +29,21 @@
                             [(identifier id) (metric-wire value)])))))
 
 (defn- scopes-wire [scopes]
-  {:classes (into (sorted-map)
-                  (for [[id value] (:classes scopes)]
-                    [(identifier id) (metric-wire value)]))
-   :nodes (into (sorted-map)
-                (for [[id value] (:nodes scopes)]
-                  [(identifier id) (metric-wire value)]))})
+  (cond->
+   {:classes (into (sorted-map)
+                   (for [[id value] (:classes scopes)]
+                     [(identifier id) (metric-wire value)]))
+    :nodes (into (sorted-map)
+                 (for [[id value] (:nodes scopes)]
+                   [(identifier id) (metric-wire value)]))}
+    (contains? scopes :tasks)
+    (assoc :tasks (into (sorted-map)
+                        (for [[id value] (:tasks scopes)]
+                          [(identifier id) (metric-wire value)])))))
 
 (defn wire-result [result]
   (let [timeline-value (:timeline result)]
-   {:schemaVersion 2
+   (cond-> {:schemaVersion (:schema-version result)
    :valid true
    :model (identifier (:model result))
    :method (identifier (:method result))
@@ -48,7 +53,9 @@
    :rng {:algorithm (get-in result [:rng :algorithm])
          :library (get-in result [:rng :library])
          :libraryVersion (get-in result [:rng :library-version])
-         :seed (get-in result [:rng :seed])}
+         :seed (get-in result [:rng :seed])
+         :derivation (get-in result [:rng :derivation])
+         :replicationSeeds (get-in result [:rng :replication-seeds])}
    :duration (:duration result)
    :samplePeriod (:sample-period result)
    :warmUp (:warm-up result)
@@ -64,7 +71,12 @@
                            :endTime (timeline/absolute-time timeline-value (:end bucket))}
                           (scopes-wire bucket)))
                  (:series result))
-   :warnings (:warnings result)}))
+   :warnings (:warnings result)}
+     (:stop-reason result) (assoc :stopReason (identifier (:stop-reason result)))
+     (contains? result :simulated-until) (assoc :simulatedUntil (:simulated-until result))
+     (:engine-work result) (assoc :engineWork (:engine-work result))
+     (:precision result) (assoc :precision (:precision result))
+     (:replications result) (assoc :replications (:replications result)))))
 
 (defn json-result [result] (json/encode (wire-result result)))
 (defn edn-result [result] (pr-str result))
@@ -115,7 +127,14 @@
                    (timeline/absolute-time timeline-value (:end bucket))
                    "node-class" (identifier id)
                    (identifier class-id) (name metric) (get class-metrics-value metric)])))
-             (:nodes bucket))))
+             (:nodes bucket))
+            (for [[id metrics] (:tasks bucket)
+                  metric node-metrics]
+              [model seed (:start bucket) (:end bucket)
+               (timeline/absolute-time timeline-value (:start bucket))
+               (timeline/absolute-time timeline-value (:end bucket))
+               "task" (identifier id) ""
+               (name metric) (get metrics metric)])))
          (:series result))]
     (str/join "\n" (cons (csv-row csv-header) (map csv-row rows)))))
 

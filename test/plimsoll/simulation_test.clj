@@ -4,6 +4,7 @@
             [plimsoll.model :as model]
             [plimsoll.random :as random]
             [plimsoll.simulation :as simulation]
+            [plimsoll.simulation-experiment :as experiment]
             [plimsoll.simulation-export :as export]
             [plimsoll.simulation-runner :as runner]
             [clojure.string :as str]
@@ -32,6 +33,97 @@
      {:cpu {:visits 1.0
             :service-time 0.1
             :simulation {:service-time {:distribution :deterministic :value 0.1}}}}}]})
+
+(def layered-deterministic-model
+  {:plimsoll/schema-version 3
+   :model/type :layered
+   :id :layered-deterministic
+   :duration 1.0
+   :sample-period 0.5
+   :seed seed
+   :resources [{:id :web-cpu} {:id :database}]
+   :tasks
+   [{:id :web :multiplicity 2 :host :web-cpu
+     :entries [{:id :web/handle
+                :activities
+                [{:id :accept :service-time 0.01
+                  :simulation {:service-time {:distribution :deterministic :value 0.01}}}
+                 {:id :query :call {:type :synchronous
+                                    :destination :database/query}}
+                 {:id :respond :service-time 0.01
+                  :simulation {:service-time {:distribution :deterministic :value 0.01}}}]}]}
+    {:id :database-task :multiplicity 1 :host :database
+     :entries [{:id :database/query
+                :activities
+                [{:id :execute :service-time 0.02
+                  :simulation {:service-time {:distribution :deterministic :value 0.02}}}]}]}]
+   :workloads [{:id :clients :type :closed :customers 2 :think-time 0.0
+                :simulation {:think-time {:distribution :deterministic :value 0.0}}
+                :entry :web/handle}]})
+
+(deftest layered-simulation-holds-task-slots-without-holding-processors
+  (let [result (simulation/simulate layered-deterministic-model)
+        summary (:summary result)]
+    (is (= :layered-discrete-event-simulation (:method result)))
+    (is (= 3 (:schema-version result)))
+    (is (= 2.0 (get-in summary [:tasks :web :utilization])))
+    (is (= 1.0 (get-in summary [:tasks :web :utilization-per-server])))
+    (is (< (get-in summary [:nodes :web-cpu :utilization]) 1.0))
+    (is (= (get-in summary [:classes :clients :response-time])
+           (get-in summary [:tasks :web :residence-time])))
+    (is (pos? (get-in result [:engine-work :activations-reused])))))
+
+(deftest layered-seed-replays-continuations-and-metrics
+  (is (= (simulation/simulate layered-deterministic-model)
+         (simulation/simulate layered-deterministic-model))))
+
+(deftest layered-simulation-honors-event-budgets-with-partial-results
+  (let [result (simulation/simulate layered-deterministic-model {:max-events 20})]
+    (is (false? (:complete? result)))
+    (is (= :event-budget (:stop-reason result)))
+    (is (= 20 (:events-processed result)))
+    (is (< (:simulated-until result) (:duration result)))
+    (is (= :simulation-budget-exhausted (-> result :warnings first :code)))))
+
+(deftest layered-simulation-honors-expired-wall-time-budgets
+  (let [result (simulation/simulate layered-deterministic-model {:max-wall-time-ms 0})]
+    (is (false? (:complete? result)))
+    (is (= :wall-time-budget (:stop-reason result)))
+    (is (zero? (:events-processed result)))))
+
+(deftest replication-seeds-are-stable-distinct-and-native
+  (let [seeds (mapv #(random/derive-seed seed %) (range 4))]
+    (is (= seeds (mapv #(random/derive-seed seed %) (range 4))))
+    (is (= 4 (count (distinct seeds))))
+    (is (every? #(re-matches #"[0-9a-f]{32}" %) seeds))))
+
+(deftest layered-replications-replay-independent-of-worker-scheduling
+  (let [options {:seed seed :replications 4 :threads 2}
+        first-run (experiment/run layered-deterministic-model options)
+        replay (experiment/run layered-deterministic-model options)]
+    (is (= first-run replay))
+    (is (= :independent-replications (:method first-run)))
+    (is (= 4 (get-in first-run [:replications :completed])))
+    (is (= 4 (count (get-in first-run [:rng :replication-seeds]))))))
+
+(deftest precision-stopping-is-evaluated-between-parallel-waves
+  (let [result (experiment/run layered-deterministic-model
+                               {:seed seed :replications 8 :min-replications 3
+                                :threads 2 :relative-error 0.01})]
+    (is (:complete? result))
+    (is (= :precision-reached (:stop-reason result)))
+    (is (= 4 (get-in result [:replications :completed])))
+    (is (true? (get-in result [:precision :met?])))
+    (is (zero? (get-in result [:precision :metrics :classes :clients
+                               :throughput :relative-half-width])))))
+
+(deftest replication-event-budget-stops-the-experiment-structurally
+  (let [result (experiment/run layered-deterministic-model
+                               {:seed seed :replications 4 :threads 2 :max-events 20})]
+    (is (false? (:complete? result)))
+    (is (= :event-budget (:stop-reason result)))
+    (is (= 2 (get-in result [:replications :attempted])))
+    (is (zero? (get-in result [:replications :completed])))))
 
 (deftest curve-dsl-supports-keyframes-primitives-and-composition
   (let [linear (curve/compile {:curve :keyframes :points [[0 1] [10 3]]})
@@ -85,6 +177,8 @@
                   :method :discrete-event-simulation
                   :empirical? true
                   :complete? true
+                  :stop-reason :duration-complete
+                  :simulated-until 1.0
                   :engine-version "1"
                   :rng {:algorithm "XO_RO_SHI_RO_128_PP"
                         :library "Apache Commons RNG"
@@ -102,6 +196,13 @@
     (is (= expected
            (simulation/simulate
             (assoc deterministic-model :duration 1.0 :sample-period 1.0))))))
+
+(deftest ordinary-simulation-honors-event-budgets
+  (let [result (simulation/simulate deterministic-model {:max-events 2})]
+    (is (false? (:complete? result)))
+    (is (= :event-budget (:stop-reason result)))
+    (is (= 2 (:events-processed result)))
+    (is (< (:simulated-until result) (:duration result)))))
 
 (deftest generated-seed-can-be-reused-for-exact-replay
   (let [first-run (simulation/simulate (dissoc deterministic-model :seed))
@@ -306,6 +407,20 @@
     (is (= "2026-07-20T13:00:00Z" (:start-time options)))
     (is (= "America/Chicago" (:display-time-zone options)))
     (is (= :minutes (:time-unit options)))))
+
+(deftest simulation-cli-parses-replication-precision-and-budget-controls
+  (let [options (runner/parse-cli
+                 ["--model" "model.edn" "--replications" "12"
+                  "--min-replications" "4" "--threads" "3"
+                  "--confidence" "0.95" "--relative-error" "0.05"
+                  "--max-events" "100000" "--max-wall-time-ms" "2500"])]
+    (is (= 12 (:replications options)))
+    (is (= 4 (:min-replications options)))
+    (is (= 3 (:threads options)))
+    (is (= 0.95 (:confidence options)))
+    (is (= 0.05 (:relative-error options)))
+    (is (= 100000 (:max-events options)))
+    (is (= 2500.0 (:max-wall-time-ms options)))))
 
 (deftest simulation-cli-filters-full-node-class-curves
   (let [run (runner/execute

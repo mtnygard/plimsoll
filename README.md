@@ -53,7 +53,8 @@ solve. SLA results are shown per workload as met or missed.
 A minimal model file looks like this:
 
 ```clojure
-{:plimsoll/schema-version 2
+{:plimsoll/schema-version 3
+ :model/type :queueing
  :id :minimal-web-service
  :resources [{:id :cpu}]
  :classes [{:id :requests
@@ -122,6 +123,7 @@ individual model file and replacing the path in the quick-start command.
 | [`machine-repair-shop.edn`](examples/machine-repair-shop.edn) | Factory machines circulating through four repair technicians | `:closed-multiclass-mva-approx` |
 | [`load-test-thread-pool.edn`](examples/load-test-thread-pool.edn) | Virtual users exercising a fixed application thread pool | Exact `:closed-single-msc-fesc` |
 | [`hospital-records-system.edn`](examples/hospital-records-system.edn) | Incoming lab results and clinicians sharing patient-record systems | `:mixed-open-closed-mva-approx` |
+| [`multitier-travel-search.edn`](examples/multitier-travel-search.edn) | Fictional mobile search traffic crossing edge, profile, catalog, pricing, cache, and data tiers | `:layered-fixed-point` |
 
 The method is selected automatically from the model shape. General closed
 multiserver and all mixed open/closed results are marked with
@@ -261,12 +263,12 @@ errors, sanity warnings, and acceptance predicates such as
 `--max-utilization-per-server 0.85`.
 
 See the [Agent Quickstart](docs/agent-quickstart.md) for the concise execution
-contract and `schemas/plimsoll/model-schema-v2.edn` for the versioned
+contract and `schemas/plimsoll/model-schema-v3.edn` for the versioned
 machine-readable model schema.
 
 ## Simulate Changing Demand
 
-Schema-v2 models can describe time-varying arrival, service, visit, capacity,
+Schema-v3 models can describe time-varying arrival, service, visit, capacity,
 population, think-time, and SLA behavior. Run the discrete-event simulator and
 replay it with the recorded 128-bit seed:
 
@@ -282,6 +284,11 @@ chart cursor and topology metrics. Optional `:start-time`,
 `:display-time-zone`, and `:time-unit` fields add wall-clock labels while the
 engine continues to use relative time. See [Writing Plimsoll Model Files](docs/model-files.md#time-varying-simulation-inputs)
 for curve, distribution, route, and run-setting syntax.
+
+Layered models additionally distinguish finite software task pools from their
+execution resources and retain task slots across synchronous calls. See
+[Layered Models](docs/layered-models.md) for task, entry, activity, forwarding,
+and request/reply semantics.
 
 ## GUI Topology
 

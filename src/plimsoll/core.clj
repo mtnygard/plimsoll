@@ -63,14 +63,16 @@
 (defn model
   "Build a model from resources and workload classes."
   [id resources classes]
-  {:plimsoll/schema-version 2
+  {:plimsoll/schema-version 3
+   :model/type :queueing
    :id id
    :resources (vec resources)
    :classes (vec classes)})
 
 (defn init-model
   "Build an empty model or a model from resources and classes."
-  ([id] {:plimsoll/schema-version 2 :id id :resources [] :classes []})
+  ([id] {:plimsoll/schema-version 3 :model/type :queueing
+         :id id :resources [] :classes []})
   ([id resources classes] (model id resources classes)))
 
 (defn add-resource
@@ -554,19 +556,21 @@
      :nodes nodes}))
 
 (defn solve
-  "Solve an open or closed queueing-network model."
+  "Solve an ordinary or schema-v3 layered queueing model."
   [m]
-  (let [m (validate-model! m)
-        types (set (map :type (:classes m)))]
-    (case types
-      #{:open} (solve-open m)
-      #{:closed} (solve-closed m)
-      #{:open :closed} (solve-mixed m)
-      (throw (ex-info "Unsupported workload type combination"
-                      {:types types})))))
+  (if (= :layered (:model/type m))
+    ((requiring-resolve 'plimsoll.layered-solver/solve) m)
+    (let [m (validate-model! m)
+          types (set (map :type (:classes m)))]
+      (case types
+        #{:open} (solve-open m)
+        #{:closed} (solve-closed m)
+        #{:open :closed} (solve-mixed m)
+        (throw (ex-info "Unsupported workload type combination"
+                        {:types types}))))))
 
 (defn simulate
-  "Run a time-varying discrete-event simulation of a schema-v2 model."
+  "Run a time-varying discrete-event simulation of a supported model."
   ([m] ((requiring-resolve 'plimsoll.simulation/simulate) m))
   ([m options] ((requiring-resolve 'plimsoll.simulation/simulate) m options)))
 

@@ -29,7 +29,8 @@
       (let [{:keys [exit-code output]}
             (execute-edn ["--template" template])]
         (is (zero? exit-code))
-        (is (= 2 (:plimsoll/schema-version output)))
+        (is (= 3 (:plimsoll/schema-version output)))
+        (is (= :queueing (:model/type output)))
         (is (seq (:resources output)))
         (is (seq (:classes output)))))))
 
@@ -40,11 +41,13 @@
                 "examples/warehouse-handhelds.edn"
                 "examples/machine-repair-shop.edn"
                 "examples/load-test-thread-pool.edn"
-                "examples/hospital-records-system.edn"]]
+                "examples/hospital-records-system.edn"
+                "examples/multitier-travel-search.edn"]]
     (testing path
       (let [result (execute-edn ["--model" path "--validate"])]
         (is (zero? (:exit-code result)))
-        (is (true? (get-in result [:output :valid])))))))
+        (is (true? (get-in result [:output :valid])))
+        (is (= 3 (get-in result [:output :schemaVersion])))))))
 
 (deftest summary-and-full-views-are-structured
   (let [summary (execute-edn ["--model" "examples/checkout-platform.edn"])

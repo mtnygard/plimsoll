@@ -5,8 +5,10 @@
             [plimsoll.core-test]
             [plimsoll.dynatrace-notebook-test]
             [plimsoll.gui-test]
+            [plimsoll.layered-solver-test]
             [plimsoll.model-test]
             [plimsoll.otel-test]
+            [plimsoll.performance-test]
             [plimsoll.runner-test]
             [plimsoll.simulation-test]
             [plimsoll.study-test]
@@ -20,8 +22,10 @@
                                              'plimsoll.connector-test
                                              'plimsoll.dynatrace-notebook-test
                                              'plimsoll.gui-test
+                                             'plimsoll.layered-solver-test
                                              'plimsoll.model-test
                                              'plimsoll.otel-test
+                                             'plimsoll.performance-test
                                              'plimsoll.runner-test
                                              'plimsoll.simulation-test
                                              'plimsoll.study-test

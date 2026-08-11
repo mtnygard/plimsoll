@@ -1,0 +1,130 @@
+{:schema :plimsoll/model
+ :schema-version 3
+ :model-types
+ {:queueing
+  {:type :map
+   :required [:plimsoll/schema-version :id :resources :classes]
+   :optional [:model/type :edges :duration :sample-period :warm-up :seed
+              :start-time :display-time-zone :time-unit]
+   :fields
+   {:plimsoll/schema-version {:type :integer :allowed [3]}
+    :model/type {:type :keyword :allowed [:queueing] :default :queueing}
+    :id {:type :identifier}
+    :resources {:type :vector-or-list :min-items 1 :items :resource}
+    :classes {:type :vector-or-list :min-items 1 :items :class}
+    :edges {:type :vector-or-list :items :edge}}}
+
+  :layered
+  {:type :map
+   :required [:plimsoll/schema-version :model/type :id :resources :tasks :workloads]
+   :optional [:edges :duration :sample-period :warm-up :seed
+              :start-time :display-time-zone :time-unit]
+   :fields
+   {:plimsoll/schema-version {:type :integer :allowed [3]}
+    :model/type {:type :keyword :allowed [:layered]}
+    :id {:type :identifier}
+    :resources {:type :vector-or-list :min-items 1 :items :resource}
+    :tasks {:type :vector-or-list :min-items 1 :items :task}
+    :workloads {:type :vector-or-list :min-items 1 :items :workload}
+    :edges {:type :vector-or-list :items :layered-edge}}}}
+
+ :resource
+ {:type :map
+  :required [:id]
+  :optional [:servers :kind :simulation]
+  :fields
+  {:id {:type :identifier :unique-within :resources}
+   :servers {:type :integer :minimum 1 :default 1}
+   :kind {:type :keyword :allowed [:queue :delay :msc] :default :queue}
+   :simulation {:type :map :optional [:servers]}}}
+
+ :task
+ {:type :map
+  :required [:id :entries]
+  :optional [:multiplicity :host]
+  :fields
+  {:id {:type :identifier :unique-within :tasks}
+   :multiplicity {:one-of [{:type :integer :minimum 1}
+                           {:type :keyword :allowed [:infinite]}]
+                  :default 1}
+   :host {:type :identifier :references :resources}
+   :entries {:type :vector-or-list :min-items 1 :items :entry}}}
+
+ :entry
+ {:type :map
+  :required [:id :activities]
+  :fields
+  {:id {:type :identifier :globally-unique-within :entries}
+   :activities {:type :vector-or-list :min-items 1 :items :activity}}}
+
+ :activity
+ {:type :map
+  :required [:id]
+  :optional [:service-time :resource :call :simulation]
+  :constraints [:service-or-call-required]
+  :fields
+  {:id {:type :identifier :unique-within :entry}
+   :service-time {:type :number :minimum 0.0}
+   :resource {:type :identifier :references :resources}
+   :call {:type :call}
+   :simulation {:type :map :optional [:service-time]}}}
+
+ :call
+ {:type :map
+  :required [:type :destination]
+  :optional [:visits]
+  :fields
+  {:type {:type :keyword
+          :allowed [:synchronous :asynchronous :forwarding]}
+   :destination {:type :identifier :references :entries}
+   :visits {:type :number :minimum 0.0 :default 1.0}}}
+
+ :workload
+ {:type :map
+  :required [:id :type :entry]
+  :optional [:arrival-rate :customers :think-time :response-time-sla :simulation]
+  :fields
+  {:id {:type :identifier :unique-within :workloads}
+   :type {:type :keyword :allowed [:open :closed]}
+   :entry {:type :identifier :references :entries}
+   :arrival-rate {:type :number :minimum 0.0 :required-when {:type :open}}
+   :customers {:type :integer :minimum 0 :required-when {:type :closed}}
+   :think-time {:type :number :minimum 0.0 :default 0.0
+                :allowed-when {:type :closed}}
+   :response-time-sla {:type :number :exclusive-minimum 0.0}
+   :simulation {:type :map
+                :optional [:interarrival :customers :think-time :response-time-sla]}}}
+
+ :class :model-schema-v2/class
+ :demand :model-schema-v2/demand
+ :curve :model-schema-v2/curve
+ :distribution :model-schema-v2/distribution
+ :edge :model-schema-v2/edge
+ :layered-edge
+ {:type :map
+  :required [:source :target]
+  :optional [:id :label :call-type]}
+
+ :semantics
+ {:task-multiplicity
+  "A finite task slot is acquired on entry and retained across synchronous calls until reply."
+  :execution-resource
+  "A resource server is occupied only while an activity executes its local service demand."
+  :synchronous-call
+  "The caller retains its task slot, releases its execution resource, and resumes after reply."
+  :asynchronous-call
+  "The callee is enqueued independently and the caller continues without a reply dependency."
+  :forwarding-call
+  "The current task releases its slot and transfers the original reply continuation to the destination."
+  :ordinary-compatibility
+  "Schema-v3 :queueing models retain schema-v2 resources/classes solver semantics."}
+
+ :units
+ {:duration :time-unit
+  :sample-period :time-unit
+  :warm-up :time-unit
+  :arrival-rate :per-time-unit
+  :service-time :time-unit
+  :service-demand :time-unit
+  :think-time :time-unit
+  :response-time-sla :time-unit}}

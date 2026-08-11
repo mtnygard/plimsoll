@@ -5,6 +5,8 @@
  :aliases
   {:test {:extra-paths ["test"]
          :main-opts ["-m" "plimsoll.test-runner"]}
+  :perf {:extra-paths ["test"]
+         :main-opts ["-m" "plimsoll.performance-runner"]}
   :gui {:main-opts ["-m" "plimsoll.gui"]}
   :study {:main-opts ["-m" "plimsoll.study-runner"]}
   :solve {:main-opts ["-m" "plimsoll.runner"]}

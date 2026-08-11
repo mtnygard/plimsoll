@@ -3,6 +3,7 @@
   (:gen-class)
   (:require [plimsoll.core :as pdq]
             [plimsoll.json :as json]
+            [plimsoll.model :as schema-model]
             [plimsoll.simulation :as simulation]
             [plimsoll.simulation-export :as simulation-export]
             [plimsoll.study :as study]
@@ -71,68 +72,13 @@
     (throw (ex-info (str description " requires " field) {:value value :field field}))))
 
 (defn normalize-model
-  "Apply DSL defaults to a plain data model and reject malformed structure."
+  "Validate a data-only model and apply the canonical schema defaults."
   [value]
-  (when-not (map? value)
-    (throw (ex-info "Model file must contain one EDN map" {:value value})))
-  (doseq [field [:id :resources :classes]]
-    (require-field value field "Model"))
-  (when-not (sequential? (:resources value))
-    (throw (ex-info ":resources must be a vector or list" {})))
-  (when-not (sequential? (:classes value))
-    (throw (ex-info ":classes must be a vector or list" {})))
-  (let [resources
-        (mapv (fn [resource]
-                (when-not (map? resource)
-                  (throw (ex-info "Every resource must be a map" {:resource resource})))
-                (require-field resource :id "Resource")
-                (pdq/resource (:id resource) (dissoc resource :id)))
-              (:resources value))
-        classes
-        (mapv (fn [class]
-                (when-not (map? class)
-                  (throw (ex-info "Every class must be a map" {:class class})))
-                (doseq [field [:id :type :demands]]
-                  (require-field class field "Class"))
-                (when-not (#{:open :closed} (:type class))
-                  (throw (ex-info "Class :type must be :open or :closed" {:class class})))
-                (when-not (map? (:demands class))
-                  (throw (ex-info "Class :demands must be a map" {:class class})))
-                (when (and (some? (:response-time-sla class))
-                           (not (and (number? (:response-time-sla class))
-                                     (pos? (:response-time-sla class)))))
-                  (throw (ex-info "Class :response-time-sla must be positive"
-                                  {:class class})))
-                (case (:type class)
-                  :open (do (require-field class :arrival-rate "Open class") class)
-                  :closed (do (require-field class :customers "Closed class")
-                              (merge {:think-time 0.0} class))))
-              (:classes value))
-        resource-ids (mapv :id resources)
-        class-ids (mapv :id classes)]
-    (when-not (= (count resource-ids) (count (distinct resource-ids)))
-      (throw (ex-info "Resource ids must be unique" {:ids resource-ids})))
-    (when-not (= (count class-ids) (count (distinct class-ids)))
-      (throw (ex-info "Class ids must be unique" {:ids class-ids})))
-    (doseq [class classes
-            :when (contains? class :entry)]
-      (when-not (some #{(:entry class)} resource-ids)
-        (throw (ex-info "Class :entry must name a resource" {:class class})))
-      (when-not (contains? (:demands class) (:entry class))
-        (throw (ex-info "Class :entry must name a resource in its :demands"
-                        {:class class}))))
-    (when (and (contains? value :edges) (not (sequential? (:edges value))))
-      (throw (ex-info ":edges must be a vector or list" {})))
-    (doseq [edge (:edges value)]
-      (when-not (map? edge)
-        (throw (ex-info "Every edge must be a map" {:edge edge})))
-      (doseq [field [:source :target]]
-        (require-field edge field "Edge"))
-      (when-not (some #{(:source edge)} resource-ids)
-        (throw (ex-info "Edge source must name a resource" {:edge edge})))
-      (when-not (some #{(:target edge)} resource-ids)
-        (throw (ex-info "Edge target must name a resource" {:edge edge}))))
-    (assoc value :resources resources :classes classes)))
+  (let [prepared (schema-model/prepare-model value)]
+    (when-not (:valid? prepared)
+      (throw (ex-info "Model does not conform to the Plimsoll schema"
+                      {:errors (:errors prepared)})))
+    (:model prepared)))
 
 (defn read-model
   "Read a safe, data-only EDN model file from any filesystem location."
@@ -186,33 +132,52 @@
                :residenceTime (finite-number (:residence-time solved-node))
                :queueLength (finite-number (:queue-length solved-node))})})
 
+(defn- task-node-view [task solved-task]
+  {:id (identifier (:id task))
+   :label (identifier (:id task))
+   :kind "task"
+   :serviceType "cluster"
+   :servers (:multiplicity task)
+   :saturated (boolean (:saturated? solved-task))
+   :metrics (when solved-task
+              {:utilization (finite-number (:utilization solved-task))
+               :utilizationPerServer (finite-number (:utilization-per-server solved-task))
+               :residenceTime (finite-number (:residence-time solved-task))
+               :queueLength (finite-number (:queue-length solved-task))})})
+
 (defn- demand-parameters [resource-id entry]
   {:resourceId (identifier resource-id)
    :visits (double (if (map? entry) (:visits entry 1.0) 1.0))
    :serviceTime (double (if (map? entry) (:service-time entry) entry))})
 
 (defn- parameters-view [model]
-  {:resources (mapv (fn [resource]
-                      {:id (identifier (:id resource))
-                       :servers (:servers resource)})
-                    (:resources model))
-   :classes (mapv (fn [class]
-                    (cond-> {:id (identifier (:id class))
-                             :type (identifier (:type class))
-                             :responseTimeSla (finite-number (:response-time-sla class))
-                             :demands (mapv (fn [resource]
-                                             (demand-parameters
-                                              (:id resource)
-                                              (get-in class [:demands (:id resource)])))
-                                           (filter #(contains? (:demands class) (:id %))
-                                                   (:resources model)))}
+  (let [workloads (if (= :layered (:model/type model)) (:workloads model) (:classes model))]
+   {:resources (mapv (fn [resource]
+                       {:id (identifier (:id resource))
+                        :servers (:servers resource)})
+                     (:resources model))
+    :tasks (mapv (fn [task]
+                   {:id (identifier (:id task)) :multiplicity (:multiplicity task)})
+                 (:tasks model))
+    :classes (mapv (fn [class]
+                     (cond-> {:id (identifier (:id class))
+                              :type (identifier (:type class))
+                              :responseTimeSla (finite-number (:response-time-sla class))
+                              :demands (if (:demands class)
+                                         (mapv (fn [resource]
+                                                 (demand-parameters
+                                                  (:id resource)
+                                                  (get-in class [:demands (:id resource)])))
+                                               (filter #(contains? (:demands class) (:id %))
+                                                       (:resources model)))
+                                         [])}
                       (= :open (:type class))
                       (assoc :arrivalRate (double (:arrival-rate class)))
 
                       (= :closed (:type class))
                       (assoc :customers (:customers class)
                              :thinkTime (double (:think-time class 0.0)))))
-                  (:classes model))})
+                    workloads)}))
 
 (defn- numeric-parameter! [label value predicate]
   (when-not (and (number? value) (Double/isFinite (double value)) (predicate value))
@@ -224,7 +189,46 @@
   [model parameters]
   (when-not (map? parameters)
     (throw (ex-info "Solve parameters must be an EDN map" {})))
-  (let [resource-inputs (into {} (map (juxt :id identity) (:resources parameters)))
+  (if (= :layered (:model/type model))
+    (let [resource-inputs (into {} (map (juxt :id identity) (:resources parameters)))
+          class-inputs (into {} (map (juxt :id identity) (:classes parameters)))
+          resources
+          (mapv (fn [resource]
+                  (if-let [input (get resource-inputs (identifier (:id resource)))]
+                    (assoc resource :servers
+                           (long (numeric-parameter! "servers" (:servers input)
+                                                     #(and (pos? %)
+                                                           (== (double %)
+                                                               (Math/floor (double %)))))))
+                    resource))
+                (:resources model))
+          workloads
+          (mapv (fn [workload]
+                  (if-let [input (get class-inputs (identifier (:id workload)))]
+                    (cond-> workload
+                      (= :open (:type workload))
+                      (assoc :arrival-rate
+                             (double (numeric-parameter! "arrival rate"
+                                                         (:arrivalRate input) #(>= % 0))))
+                      (= :closed (:type workload))
+                      (assoc :customers
+                             (long (numeric-parameter! "customers" (:customers input)
+                                                       #(and (>= % 0)
+                                                             (== (double %)
+                                                                 (Math/floor (double %))))))
+                             :think-time
+                             (double (numeric-parameter! "think time"
+                                                         (:thinkTime input) #(>= % 0))))
+                      (some? (:responseTimeSla input))
+                      (assoc :response-time-sla
+                             (double (numeric-parameter! "response time SLA"
+                                                         (:responseTimeSla input) pos?)))
+                      (nil? (:responseTimeSla input))
+                      (dissoc :response-time-sla))
+                    workload))
+                (:workloads model))]
+      (assoc model :resources resources :workloads workloads))
+    (let [resource-inputs (into {} (map (juxt :id identity) (:resources parameters)))
         class-inputs (into {} (map (juxt :id identity) (:classes parameters)))
         resources
         (mapv (fn [resource]
@@ -269,7 +273,7 @@
                (assoc updated :demands demands))
              class))
          (:classes model))]
-    (assoc model :resources resources :classes classes)))
+      (assoc model :resources resources :classes classes))))
 
 (defn- class-view [class solved-class]
   (let [sla (finite-number (:response-time-sla class))
@@ -292,7 +296,12 @@
        vec))
 
 (defn- workload-entry [model class]
-  (or (:entry class)
+  (if (= :layered (:model/type model))
+    (some (fn [task]
+            (when (some #(= (:entry class) (:id %)) (:entries task))
+              (:id task)))
+          (:tasks model))
+    (or (:entry class)
       (let [participating (participating-resource-ids model class)]
         (if (seq (:edges model))
           (let [participating? (set participating)
@@ -305,7 +314,7 @@
                 targets (set (map :target relevant))
                 roots (remove targets participating)]
             (if (= 1 (count roots)) (first roots) (first participating)))
-          (first participating)))))
+          (first participating))))))
 
 (defn- workload-view [model class solved-class]
   (let [result (class-view class solved-class)]
@@ -323,7 +332,7 @@
              :thinkTime (double (:think-time class 0.0))))))
 
 (defn- workload-edges [model]
-  (->> (:classes model)
+  (->> (if (= :layered (:model/type model)) (:workloads model) (:classes model))
        (keep (fn [class]
                (when-let [entry (workload-entry model class)]
                  {:id (str "workload-entry-" (identifier (:id class)))
@@ -335,7 +344,30 @@
        vec))
 
 (defn- graph-edges [model]
-  (if (seq (:edges model))
+  (cond
+    (= :layered (:model/type model))
+    (let [entry-task (into {}
+                           (for [task (:tasks model) entry (:entries task)]
+                             [(:id entry) (:id task)]))
+          host-edges (for [task (:tasks model) :when (:host task)]
+                       {:id (str "host-" (identifier (:id task)))
+                        :source (identifier (:id task))
+                        :target (identifier (:host task))
+                        :label "executes on" :closed false})
+          call-edges
+          (for [task (:tasks model)
+                entry (:entries task)
+                activity (:activities entry)
+                :let [call (:call activity)]
+                :when call]
+            {:id (str "call-" (identifier (:id task)) "-" (identifier (:id activity)))
+             :source (identifier (:id task))
+             :target (identifier (get entry-task (:destination call)))
+             :label (identifier (:type call))
+             :closed false})]
+      (vec (concat host-edges call-edges)))
+
+    (seq (:edges model))
     (mapv (fn [i edge]
             {:id (identifier (or (:id edge) (str "edge-" i)))
              :source (identifier (:source edge))
@@ -345,6 +377,8 @@
              :closed (boolean (:closed edge))})
           (range)
           (:edges model))
+
+    :else
     (let [resources (:resources model)]
       (->> (:classes model)
            (mapcat
@@ -371,10 +405,16 @@
   "Return the stable, JSON-friendly graph projection for a model and optional solve."
   ([model] (graph-data model nil))
   ([model solution]
+   (let [layered? (= :layered (:model/type model))
+         workloads (if layered? (:workloads model) (:classes model))]
    {:model {:id (identifier (:id model))
+            :type (identifier (:model/type model :queueing))
             :method (some-> (:method solution) identifier)
             :stable (when solution (boolean (:stable? solution)))
-            :approximate (boolean (:approximate? solution))}
+            :approximate (boolean (:approximate? solution))
+            :converged (when (contains? solution :converged?)
+                         (boolean (:converged? solution)))
+            :iterations (:iterations solution)}
     :simulation {:duration (:duration model 60.0)
                  :samplePeriod (:sample-period model 1.0)
                  :warmUp (:warm-up model 0.0)
@@ -382,14 +422,18 @@
                  :startTime (:start-time model)
                  :displayTimeZone (:display-time-zone model)
                  :timeUnit (name (:time-unit model :seconds))}
-    :nodes (mapv #(node-view % (get-in solution [:nodes (:id %)]))
-                 (:resources model))
+    :nodes (vec (concat
+                 (map #(node-view % (get-in solution [:nodes (:id %)]))
+                      (:resources model))
+                 (when layered?
+                   (map #(task-node-view % (get-in solution [:tasks (:id %)]))
+                        (:tasks model)))))
     :workloads (mapv #(workload-view model % (get-in solution [:classes (:id %)]))
-                     (:classes model))
+                     workloads)
     :edges (into (workload-edges model) (graph-edges model))
     :classes (mapv #(class-view % (get-in solution [:classes (:id %)]))
-                   (:classes model))
-    :parameters (parameters-view model)}))
+                   workloads)
+    :parameters (parameters-view model)})))
 
 (declare encode-json)
 

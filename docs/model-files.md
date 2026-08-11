@@ -1,8 +1,9 @@
 # Writing Plimsoll Model Files
 
-A Plimsoll model file is one EDN map describing service resources and workload
-classes. Model files contain data only; Plimsoll does not evaluate Clojure code
-from them.
+A Plimsoll model file is one EDN map describing either an ordinary queueing
+network or a layered system of finite software tasks, entries, nested calls,
+and execution resources. Model files contain data only; Plimsoll does not
+evaluate Clojure code from them.
 
 If you are new to EDN, the notation used here is small:
 
@@ -18,7 +19,8 @@ This model sends 20 requests per second to one CPU. Each request requires
 10 milliseconds (`0.010` seconds) of CPU service:
 
 ```clojure
-{:plimsoll/schema-version 2
+{:plimsoll/schema-version 3
+ :model/type :queueing
  :id :minimal-web-service
  :resources [{:id :cpu}]
  :classes [{:id :requests
@@ -65,10 +67,13 @@ factor of 1,000.
 
 | Key | Required | Value | Meaning |
 | --- | --- | --- | --- |
-| `:plimsoll/schema-version` | yes | `2` | Version of the model-file contract. |
+| `:plimsoll/schema-version` | yes | `3` | Version of the model-file contract. Schema v2 remains readable. |
+| `:model/type` | layered models | `:queueing` or `:layered` | Selects the ordinary or layered model shape. Defaults to `:queueing`. |
 | `:id` | yes | identifier | Name of the model. Keywords are recommended. |
-| `:resources` | yes | vector or list of maps | Service resources in the network. At least one is required. |
-| `:classes` | yes | vector or list of maps | Open and/or closed workload classes. At least one is required. |
+| `:resources` | yes | vector or list of maps | Service resources in either model shape. At least one is required. |
+| `:classes` | queueing | vector or list of maps | Ordinary open and/or closed workload classes. |
+| `:tasks` | layered | vector or list of maps | Software concurrency pools, entries, and activities. |
+| `:workloads` | layered | vector or list of maps | Open and/or closed entry-point workloads. |
 | `:edges` | no | vector or list of maps | Explicit GUI topology. Edges never affect the analytic solve. |
 | `:duration` | simulation | positive number | Simulation horizon. |
 | `:sample-period` | simulation | positive number | Width of metric buckets. |
@@ -81,6 +86,20 @@ factor of 1,000.
 The resource order matters only when the GUI infers a drawing. The solver uses
 the demands in each workload class and does not route work by resource order or
 by `:edges`.
+
+## Layered Tasks and Nested Calls
+
+A `:model/type :layered` model replaces ordinary `:classes` with `:workloads`
+and adds `:tasks`. Each task has a finite `:multiplicity` (or `:infinite`), one
+or more entries, and sequential activities. A synchronous call retains the
+caller task slot until the reply returns; execution resources are released
+while waiting. Asynchronous calls continue independently. Forwarding releases
+the current task and transfers the original reply continuation.
+
+The analytic `:layered-fixed-point` method is approximate and reports
+convergence diagnostics. The discrete-event engine implements the same held
+task-slot semantics directly. See [Layered Models](layered-models.md) and the
+[fictional multi-tier example](../examples/multitier-travel-search.edn).
 
 ## Resources
 
@@ -195,6 +214,10 @@ service times. Inline changes stay synchronized with the full parameter drawer
 and use the same changed-since-solve indicator, validation, Reset, and solve
 workflow.
 
+For layered models the GUI displays both execution resources and software task
+pools, plus host and call edges. Resource capacity and workload population/rate
+remain editable; task multiplicity and activity structure remain file-authored.
+
 Edits remain in the browser until **Run updated solve** is selected. During
 that interval, existing metrics are retained but explicitly marked as results
 from the previous solve. The Reset action restores the last solved parameter
@@ -237,7 +260,8 @@ overrides from `:simulation` maps. Every class's `:route` defines the order in
 which a transaction reaches its demanded resources.
 
 ```clojure
-{:plimsoll/schema-version 2
+{:plimsoll/schema-version 3
+ :model/type :queueing
  :id :daily-spike
  :duration 300.0
  :sample-period 1.0

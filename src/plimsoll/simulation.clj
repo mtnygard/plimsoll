@@ -2,6 +2,7 @@
   "Time-varying, reproducible discrete-event queueing simulation."
   (:require [plimsoll.curve :as curve]
             [plimsoll.distribution :as distribution]
+            [plimsoll.layered-simulation :as layered]
             [plimsoll.model :as model]
             [plimsoll.random :as random]
             [plimsoll.timeline :as timeline])
@@ -217,11 +218,13 @@
               (recur low middle (inc iteration)))))))))
 
 (defn simulate
-  "Run one schema-v2 simulation. Overrides may include run settings, callbacks,
+  "Run one supported simulation. Overrides may include run settings, callbacks,
   and `:view` (`:summary` or `:full`)."
   ([model-value] (simulate model-value {}))
   ([model-value overrides]
-   (let [prepared (model/prepare-model model-value)]
+   (if (= :layered (:model/type model-value))
+     (layered/simulate model-value overrides)
+     (let [prepared (model/prepare-model model-value)]
      (when-not (:valid? prepared)
        (throw (ex-info "Simulation model is invalid" {:errors (:errors prepared)})))
      (let [m (:model prepared)
@@ -272,7 +275,13 @@
            event-count (atom 0)
            include-node-classes? (= :full (:view overrides :summary))
            cancelled? (or (:cancelled? overrides) (constantly false))
-           progress (or (:progress overrides) (constantly nil))]
+           progress (or (:progress overrides) (constantly nil))
+           max-events (long (or (:max-events overrides) Long/MAX_VALUE))
+           wall-start (System/nanoTime)
+           max-wall-time-ms (:max-wall-time-ms overrides)
+           deadline-nanos (if max-wall-time-ms
+                            (+ wall-start (long (* 1.0e6 (double max-wall-time-ms))))
+                            Long/MAX_VALUE)]
        (letfn [(runtime-curve! [compiled-curve time path]
                  (try
                    (curve/eval-at compiled-curve (time-value time))
@@ -528,32 +537,46 @@
                              (vals classes)))
                     (filter #(and (pos? %) (< % duration))) distinct sort)]
            (doseq [time control-times] (schedule! time 0 :control {})))
-         (loop []
-           (when (.isEmpty events)
-             (throw (ex-info "Simulation event queue emptied before duration" {})))
-           (when (cancelled?)
-             (throw (ex-info "Simulation cancelled" {:code :cancelled})))
-           (let [first-event (.poll events)
-                 time (:time first-event)]
-             (advance! time)
-             (if (and (= time duration) (= :bucket (:type first-event)))
-               (finish-bucket! time)
-               (do
-                 (handle-event! first-event)
-                 (swap! event-count inc)
-                 (while (and (not (.isEmpty events))
-                             (== time (double (:time (.peek events)))))
-                   (let [event (.poll events)]
-                     (handle-event! event)
-                     (swap! event-count inc)))
-                 (dispatch-all! time)
-                 (recur)))))
-         (let [{:keys [total series]} @stats]
+         (let [stop
+               (loop []
+                 (when (.isEmpty events)
+                   (throw (ex-info "Simulation event queue emptied before duration" {})))
+                 (when (cancelled?)
+                   (throw (ex-info "Simulation cancelled" {:code :cancelled})))
+                 (cond
+                   (>= @event-count max-events)
+                   {:complete? false :reason :event-budget :time (max 0.0 @current-time)}
+
+                   (>= (System/nanoTime) deadline-nanos)
+                   {:complete? false :reason :wall-time-budget :time (max 0.0 @current-time)}
+
+                   :else
+                   (let [first-event (.poll events)
+                         time (:time first-event)]
+                     (advance! time)
+                     (if (and (= time duration) (= :bucket (:type first-event)))
+                       (do (finish-bucket! time)
+                           {:complete? true :reason :duration-complete :time duration})
+                       (do
+                         (handle-event! first-event)
+                         (swap! event-count inc)
+                         (while (and (not (.isEmpty events))
+                                     (== time (double (:time (.peek events))))
+                                     (< @event-count max-events)
+                                     (< (System/nanoTime) deadline-nanos))
+                           (let [event (.poll events)]
+                             (handle-event! event)
+                             (swap! event-count inc)))
+                         (dispatch-all! time)
+                         (recur))))))
+               {:keys [total series]} @stats]
            {:model (:id m)
-            :schema-version 2
+            :schema-version (:plimsoll/schema-version m)
             :method :discrete-event-simulation
             :empirical? true
-            :complete? true
+            :complete? (:complete? stop)
+            :stop-reason (:reason stop)
+            :simulated-until (:time stop)
             :engine-version engine-version
             :rng {:algorithm random/algorithm :library "Apache Commons RNG"
                   :library-version random/library-version :seed seed}
@@ -564,4 +587,8 @@
             :events-processed @event-count
             :summary (metric-map total duration resources classes include-node-classes?)
             :series series
-            :warnings []}))))))
+            :warnings (cond-> []
+                        (not (:complete? stop))
+                        (conj {:code :simulation-budget-exhausted
+                               :message "Simulation stopped before its requested duration"
+                               :reason (:reason stop)}))})))))))

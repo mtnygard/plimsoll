@@ -6,9 +6,11 @@
             [plimsoll.random :as random]
             [plimsoll.timeline :as timeline]
             [clojure.edn :as edn]
-            [clojure.java.io :as io]))
+            [clojure.java.io :as io]
+            [clojure.string :as str]))
 
-(def schema-version 2)
+(def schema-version 3)
+(def supported-schema-versions #{2 3})
 
 (defn- issue [path code message]
   {:path (vec path) :code code :message message})
@@ -304,7 +306,7 @@
                    (not (string? (:label edge))))
           [(issue (conj path :label) :wrong-type ":label must be a string")]))))))
 
-(defn- structural-errors [value]
+(defn- queueing-structural-errors [value]
   (if-not (map? value)
     [(issue [] :wrong-type "Model input must contain one EDN map")]
     (let [resources (:resources value)
@@ -319,9 +321,15 @@
           [(issue [:id] :invalid-identifier
                   "Model :id must be a keyword, symbol, or string")])
         (when (and (contains? value :plimsoll/schema-version)
-                   (not= schema-version (:plimsoll/schema-version value)))
+                   (not (contains? supported-schema-versions
+                                   (:plimsoll/schema-version value))))
           [(issue [:plimsoll/schema-version] :unsupported-schema-version
-                  (str "Supported schema version is " schema-version))])
+                  (str "Supported schema versions are "
+                       (str/join ", " (sort supported-schema-versions))))])
+        (when (and (contains? value :model/type)
+                   (not= :queueing (:model/type value)))
+          [(issue [:model/type] :invalid-model-type
+                  "Ordinary resources/classes models use :model/type :queueing")])
         (when (and (contains? value :resources) (not (sequential? resources)))
           [(issue [:resources] :wrong-type ":resources must be a vector or list")])
         (when (and (sequential? resources) (empty? resources))
@@ -347,7 +355,293 @@
                   (map-indexed vector (:edges value))))
         (validate-simulation-run value))))))
 
-(defn- model-warnings [value]
+(defn- validate-layered-call [path call entry-ids last-activity?]
+  (if-not (map? call)
+    [(issue path :wrong-type ":call must be a map")]
+    (vec
+     (concat
+      (required-errors call path [:type :destination] "Call")
+      (when (and (contains? call :type)
+                 (not (#{:synchronous :asynchronous :forwarding} (:type call))))
+        [(issue (conj path :type) :invalid-call-type
+                ":type must be :synchronous, :asynchronous, or :forwarding")])
+      (when (and (contains? call :destination)
+                 (not (identifier? (:destination call))))
+        [(issue (conj path :destination) :invalid-identifier
+                ":destination must be a keyword, symbol, or string")])
+      (when (and (contains? call :destination)
+                 (not (contains? entry-ids (:destination call))))
+        [(issue (conj path :destination) :unknown-entry
+                "Call destination must name an entry")])
+      (when (and (contains? call :visits)
+                 (not (non-negative-number? (:visits call))))
+        [(issue (conj path :visits) :invalid-visits
+                ":visits must be non-negative and finite")])
+      (when (and (= :forwarding (:type call)) (not last-activity?))
+        [(issue path :forwarding-call-not-last
+                "A forwarding call must be the entry's last activity")])))))
+
+(defn- validate-layered-activity
+  [task-index entry-index activity-index activity task-host resource-ids entry-ids last-activity?]
+  (let [path [:tasks task-index :entries entry-index :activities activity-index]]
+    (if-not (map? activity)
+      [(issue path :wrong-type "Every activity must be a map")]
+      (let [service? (contains? activity :service-time)
+            call? (contains? activity :call)
+            resource-id (or (:resource activity) task-host)]
+        (vec
+         (concat
+          (required-errors activity path [:id] "Activity")
+          (when (and (contains? activity :id) (not (identifier? (:id activity))))
+            [(issue (conj path :id) :invalid-identifier
+                    "Activity :id must be a keyword, symbol, or string")])
+          (when-not (or service? call?)
+            [(issue path :empty-activity
+                    "Activity requires :service-time, :call, or both")])
+          (when (and service? (not (non-negative-number? (:service-time activity))))
+            [(issue (conj path :service-time) :invalid-service-time
+                    ":service-time must be non-negative and finite")])
+          (when (and (contains? activity :resource)
+                     (not (identifier? (:resource activity))))
+            [(issue (conj path :resource) :invalid-identifier
+                    ":resource must be a keyword, symbol, or string")])
+          (when (and service? (nil? resource-id))
+            [(issue (conj path :resource) :missing-execution-resource
+                    "Service activity requires :resource or a task :host")])
+          (when (and service? resource-id (not (contains? resource-ids resource-id)))
+            [(issue (conj path (if (:resource activity) :resource :service-time))
+                    :unknown-resource
+                    "Service activity execution resource is unknown")])
+          (when call?
+            (validate-layered-call (conj path :call) (:call activity)
+                                   entry-ids last-activity?))
+          (when (contains? activity :simulation)
+            (let [simulation (:simulation activity)]
+              (if-not (map? simulation)
+                [(issue (conj path :simulation) :wrong-type
+                        ":simulation must be a map")]
+                (when (contains? simulation :service-time)
+                  (distribution-errors (:service-time simulation)
+                                       (conj path :simulation :service-time)
+                                       :duration)))))))))))
+
+(defn- validate-layered-task [index task resource-ids entry-ids]
+  (let [path [:tasks index]]
+    (if-not (map? task)
+      [(issue path :wrong-type "Every task must be a map")]
+      (let [entries (:entries task)
+            entry-maps (if (sequential? entries) entries [])]
+        (vec
+         (concat
+          (required-errors task path [:id :entries] "Task")
+          (when (and (contains? task :id) (not (identifier? (:id task))))
+            [(issue (conj path :id) :invalid-identifier
+                    "Task :id must be a keyword, symbol, or string")])
+          (when (and (contains? task :multiplicity)
+                     (not (or (= :infinite (:multiplicity task))
+                              (and (integer? (:multiplicity task))
+                                   (pos? (:multiplicity task))))))
+            [(issue (conj path :multiplicity) :invalid-task-multiplicity
+                    ":multiplicity must be a positive integer or :infinite")])
+          (when (and (contains? task :host)
+                     (not (identifier? (:host task))))
+            [(issue (conj path :host) :invalid-identifier
+                    "Task :host must be a keyword, symbol, or string")])
+          (when (and (contains? task :host)
+                     (not (contains? resource-ids (:host task))))
+            [(issue (conj path :host) :unknown-resource
+                    "Task :host must name a resource")])
+          (when (and (contains? task :entries) (not (sequential? entries)))
+            [(issue (conj path :entries) :wrong-type
+                    ":entries must be a vector or list")])
+          (when (and (sequential? entries) (empty? entries))
+            [(issue (conj path :entries) :empty-collection
+                    "Task requires at least one entry")])
+          (for [id (duplicate-values (keep #(when (map? %) (:id %)) entry-maps))]
+            (issue (conj path :entries) :duplicate-entry-id
+                   (str "Entry id must be unique: " id)))
+          (mapcat
+           (fn [[entry-index entry]]
+             (let [entry-path (conj path :entries entry-index)]
+               (if-not (map? entry)
+                 [(issue entry-path :wrong-type "Every entry must be a map")]
+                 (let [activities (:activities entry)
+                       activity-maps (if (sequential? activities) activities [])]
+                   (concat
+                    (required-errors entry entry-path [:id :activities] "Entry")
+                    (when (and (contains? entry :id) (not (identifier? (:id entry))))
+                      [(issue (conj entry-path :id) :invalid-identifier
+                              "Entry :id must be a keyword, symbol, or string")])
+                    (when (and (contains? entry :activities)
+                               (not (sequential? activities)))
+                      [(issue (conj entry-path :activities) :wrong-type
+                              ":activities must be a vector or list")])
+                    (when (and (sequential? activities) (empty? activities))
+                      [(issue (conj entry-path :activities) :empty-collection
+                              "Entry requires at least one activity")])
+                    (for [id (duplicate-values
+                              (keep #(when (map? %) (:id %)) activity-maps))]
+                      (issue (conj entry-path :activities) :duplicate-activity-id
+                             (str "Activity id must be unique within an entry: " id)))
+                    (mapcat
+                     (fn [[activity-index activity]]
+                       (validate-layered-activity
+                        index entry-index activity-index activity (:host task)
+                        resource-ids entry-ids
+                        (= activity-index (dec (count activity-maps)))))
+                     (map-indexed vector activity-maps)))))))
+           (map-indexed vector entry-maps))))))))
+
+(defn- validate-layered-workload [index workload entry-ids]
+  (let [path [:workloads index]]
+    (if-not (map? workload)
+      [(issue path :wrong-type "Every workload must be a map")]
+      (let [workload-type (:type workload)]
+        (vec
+         (concat
+          (required-errors workload path [:id :type :entry] "Workload")
+          (when (and (contains? workload :id) (not (identifier? (:id workload))))
+            [(issue (conj path :id) :invalid-identifier
+                    "Workload :id must be a keyword, symbol, or string")])
+          (when (and (contains? workload :type)
+                     (not (#{:open :closed} workload-type)))
+            [(issue (conj path :type) :invalid-workload-type
+                    ":type must be :open or :closed")])
+          (when (and (contains? workload :entry)
+                     (not (contains? entry-ids (:entry workload))))
+            [(issue (conj path :entry) :unknown-entry
+                    "Workload :entry must name an entry")])
+          (when (= :open workload-type)
+            (concat
+             (required-errors workload path [:arrival-rate] "Open workload")
+             (when (and (contains? workload :arrival-rate)
+                        (not (non-negative-number? (:arrival-rate workload))))
+               [(issue (conj path :arrival-rate) :invalid-arrival-rate
+                       ":arrival-rate must be non-negative and finite")])
+             (for [field [:customers :think-time]
+                   :when (contains? workload field)]
+               (issue (conj path field) :field-not-allowed
+                      (str "Open workloads do not use " field)))))
+          (when (= :closed workload-type)
+            (concat
+             (required-errors workload path [:customers] "Closed workload")
+             (when (and (contains? workload :customers)
+                        (not (and (integer? (:customers workload))
+                                  (not (neg? (:customers workload))))))
+               [(issue (conj path :customers) :invalid-customer-count
+                       ":customers must be a non-negative integer")])
+             (when (and (contains? workload :think-time)
+                        (not (non-negative-number? (:think-time workload))))
+               [(issue (conj path :think-time) :invalid-think-time
+                       ":think-time must be non-negative and finite")])
+             (when (contains? workload :arrival-rate)
+               [(issue (conj path :arrival-rate) :field-not-allowed
+                       "Closed workloads do not use :arrival-rate")])))
+          (when (and (contains? workload :response-time-sla)
+                     (not (positive-number? (:response-time-sla workload))))
+            [(issue (conj path :response-time-sla) :invalid-response-time-sla
+                    ":response-time-sla must be positive and finite")])))))))
+
+(defn- blocking-call-cycle? [tasks]
+  (let [graph
+        (into {}
+              (for [task tasks
+                    entry (:entries task)
+                    :when (map? entry)]
+                [(:id entry)
+                 (vec
+                  (for [activity (:activities entry)
+                        :let [call (:call activity)]
+                        :when (and (map? call)
+                                   (#{:synchronous :forwarding} (:type call))) ]
+                    (:destination call)))]))]
+    (letfn [(cycle-from? [node path]
+              (cond
+                (contains? path node) true
+                (nil? node) false
+                :else (some #(cycle-from? % (conj path node)) (get graph node))))]
+      (boolean (some #(cycle-from? % #{}) (keys graph))))))
+
+(defn- layered-structural-errors [value]
+  (let [resources (:resources value)
+        tasks (:tasks value)
+        workloads (:workloads value)
+        resource-maps (if (sequential? resources) resources [])
+        task-maps (if (sequential? tasks) tasks [])
+        workload-maps (if (sequential? workloads) workloads [])
+        resource-ids (set (keep #(when (map? %) (:id %)) resource-maps))
+        entry-ids (set (for [task task-maps
+                             entry (if (and (map? task) (sequential? (:entries task)))
+                                     (:entries task) [])
+                             :when (map? entry)]
+                         (:id entry)))]
+    (vec
+     (concat
+      (required-errors value []
+                       [:plimsoll/schema-version :model/type :id :resources :tasks :workloads]
+                       "Layered model")
+      (when (not= 3 (:plimsoll/schema-version value))
+        [(issue [:plimsoll/schema-version] :unsupported-layered-schema-version
+                "Layered models require schema version 3")])
+      (when (not= :layered (:model/type value))
+        [(issue [:model/type] :invalid-model-type
+                "Layered models require :model/type :layered")])
+      (when (and (contains? value :id) (not (identifier? (:id value))))
+        [(issue [:id] :invalid-identifier
+                "Model :id must be a keyword, symbol, or string")])
+      (when (contains? value :classes)
+        [(issue [:classes] :field-not-allowed
+                "Layered models use :workloads and :tasks, not :classes")])
+      (when-not (sequential? resources)
+        [(issue [:resources] :wrong-type ":resources must be a vector or list")])
+      (when (and (sequential? resources) (empty? resources))
+        [(issue [:resources] :empty-collection "Model requires at least one resource")])
+      (mapcat (fn [[index resource]] (validate-resource index resource))
+              (map-indexed vector resource-maps))
+      (for [id (duplicate-values (keep #(when (map? %) (:id %)) resource-maps))]
+        (issue [:resources] :duplicate-resource-id
+               (str "Resource id must be unique: " id)))
+      (when-not (sequential? tasks)
+        [(issue [:tasks] :wrong-type ":tasks must be a vector or list")])
+      (when (and (sequential? tasks) (empty? tasks))
+        [(issue [:tasks] :empty-collection "Layered model requires at least one task")])
+      (for [id (duplicate-values (keep #(when (map? %) (:id %)) task-maps))]
+        (issue [:tasks] :duplicate-task-id (str "Task id must be unique: " id)))
+      (for [id (duplicate-values
+                (for [task task-maps
+                      entry (if (and (map? task) (sequential? (:entries task)))
+                              (:entries task) [])
+                      :when (map? entry)]
+                  (:id entry)))]
+        (issue [:tasks] :duplicate-entry-id
+               (str "Entry id must be globally unique: " id)))
+      (mapcat (fn [[index task]]
+                (validate-layered-task index task resource-ids entry-ids))
+              (map-indexed vector task-maps))
+      (when-not (sequential? workloads)
+        [(issue [:workloads] :wrong-type ":workloads must be a vector or list")])
+      (when (and (sequential? workloads) (empty? workloads))
+        [(issue [:workloads] :empty-collection
+                "Layered model requires at least one workload")])
+      (for [id (duplicate-values (keep #(when (map? %) (:id %)) workload-maps))]
+        (issue [:workloads] :duplicate-workload-id
+               (str "Workload id must be unique: " id)))
+      (mapcat (fn [[index workload]]
+                (validate-layered-workload index workload entry-ids))
+              (map-indexed vector workload-maps))
+      (when (blocking-call-cycle? task-maps)
+        [(issue [:tasks] :blocking-call-cycle
+                "Synchronous and forwarding call dependencies must be acyclic")])
+      (validate-simulation-run value)))))
+
+(defn- structural-errors [value]
+  (if-not (map? value)
+    [(issue [] :wrong-type "Model input must contain one EDN map")]
+    (if (= :layered (:model/type value))
+      (layered-structural-errors value)
+      (queueing-structural-errors value))))
+
+(defn- queueing-model-warnings [value]
   (if-not (map? value)
     []
     (let [resources (filter map? (if (sequential? (:resources value))
@@ -380,7 +674,30 @@
         (for [group branch-groups
               :when (> (count (set (map :target group))) 1)]
           (issue [:edges] :parallel-branches-summed
-                 "Parallel display branches do not change solving; response times are summed")))))))
+                  "Parallel display branches do not change solving; response times are summed")))))))
+
+(defn- layered-model-warnings [value]
+  (let [resources (filter map? (if (sequential? (:resources value))
+                                 (:resources value) []))
+        tasks (filter map? (if (sequential? (:tasks value)) (:tasks value) []))
+        used (set
+              (concat
+               (keep :host tasks)
+               (for [task tasks
+                     entry (:entries task)
+                     activity (:activities entry)
+                     :when (:resource activity)]
+                 (:resource activity))))]
+    (vec
+     (for [[index resource] (map-indexed vector resources)
+           :when (not (contains? used (:id resource)))]
+       (issue [:resources index] :unused-resource
+              (str "No task or activity uses resource " (:id resource)))))))
+
+(defn- model-warnings [value]
+  (if (= :layered (:model/type value))
+    (layered-model-warnings value)
+    (queueing-model-warnings value)))
 
 (defn validate-model
   "Return {:valid? :errors :warnings} for an unnormalized model value."
@@ -393,15 +710,42 @@
 (defn normalize-model
   "Apply model defaults after successful validation."
   [value]
-  (assoc value
-         :resources (mapv (fn [resource]
-                            (pdq/resource (:id resource) (dissoc resource :id)))
-                          (:resources value))
-         :classes (mapv (fn [class]
-                          (if (= :closed (:type class))
-                            (merge {:think-time 0.0} class)
-                            class))
-                        (:classes value))))
+  (if (= :layered (:model/type value))
+    (assoc value
+           :resources (mapv (fn [resource]
+                              (pdq/resource (:id resource) (dissoc resource :id)))
+                            (:resources value))
+           :tasks
+           (mapv (fn [task]
+                   (-> (merge {:multiplicity 1} task)
+                       (update :entries
+                               (fn [entries]
+                                 (mapv (fn [entry]
+                                         (update entry :activities
+                                                 (fn [activities]
+                                                   (mapv (fn [activity]
+                                                           (cond-> activity
+                                                             (:call activity)
+                                                             (update :call #(merge {:visits 1.0} %))))
+                                                         activities))))
+                                       entries)))))
+                 (:tasks value))
+           :workloads (mapv (fn [workload]
+                              (if (= :closed (:type workload))
+                                (merge {:think-time 0.0} workload)
+                                workload))
+                            (:workloads value)))
+    (cond->
+     (assoc value
+            :resources (mapv (fn [resource]
+                               (pdq/resource (:id resource) (dissoc resource :id)))
+                             (:resources value))
+            :classes (mapv (fn [class]
+                             (if (= :closed (:type class))
+                               (merge {:think-time 0.0} class)
+                               class))
+                           (:classes value)))
+      (= 3 (:plimsoll/schema-version value)) (assoc :model/type :queueing))))
 
 (defn prepare-model
   "Validate and, when valid, normalize a parsed EDN value."

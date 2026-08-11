@@ -4,6 +4,7 @@
   (:require [plimsoll.json :as json]
             [plimsoll.model :as model]
             [plimsoll.simulation :as simulation]
+            [plimsoll.simulation-experiment :as experiment]
             [plimsoll.simulation-export :as export]
             [plimsoll.timeline :as timeline]
             [clojure.java.io :as io]
@@ -16,6 +17,13 @@
        "  --sample-period N        Override metric bucket width\n"
        "  --warm-up N              Override warm-up duration\n"
        "  --seed HEX               128-bit hexadecimal seed\n"
+       "  --replications N         Independent replications (default 1)\n"
+       "  --min-replications N     Minimum before precision stopping (default 5)\n"
+       "  --threads N              Parallel replication workers\n"
+       "  --confidence P           Confidence level (default 0.95)\n"
+       "  --relative-error P       Stop at this relative CI half-width\n"
+       "  --max-events N           Per-replication event budget\n"
+       "  --max-wall-time-ms N     Total wall-clock budget in milliseconds\n"
        "  --start-time INSTANT     ISO-8601 wall-clock origin\n"
        "  --display-time-zone ZONE IANA zone for human-readable labels\n"
        "  --time-unit UNIT         milliseconds|seconds|minutes|hours\n"
@@ -33,6 +41,12 @@
       number)
     (catch Exception _
       (throw (ex-info (str option " requires a finite number") {:code :invalid-option})))))
+
+(defn- parse-positive-long [option value]
+  (let [number (parse-number option value)]
+    (when-not (and (pos? number) (== number (Math/floor number)))
+      (throw (ex-info (str option " requires a positive integer") {:code :invalid-option})))
+    (long number)))
 
 (defn- parse-timeline-option [option value normalize]
   (when-not value
@@ -56,6 +70,20 @@
           "--warm-up" (recur (nnext remaining) (assoc options :warm-up (parse-number arg value)))
           "--seed" (if value (recur (nnext remaining) (assoc options :seed value))
                        (throw (ex-info "--seed requires hexadecimal text" {:code :invalid-option})))
+          "--replications" (recur (nnext remaining)
+                                   (assoc options :replications (parse-positive-long arg value)))
+          "--min-replications" (recur (nnext remaining)
+                                       (assoc options :min-replications (parse-positive-long arg value)))
+          "--threads" (recur (nnext remaining)
+                              (assoc options :threads (parse-positive-long arg value)))
+          "--confidence" (recur (nnext remaining)
+                                 (assoc options :confidence (parse-number arg value)))
+          "--relative-error" (recur (nnext remaining)
+                                     (assoc options :relative-error (parse-number arg value)))
+          "--max-events" (recur (nnext remaining)
+                                 (assoc options :max-events (parse-positive-long arg value)))
+          "--max-wall-time-ms" (recur (nnext remaining)
+                                       (assoc options :max-wall-time-ms (parse-number arg value)))
           "--start-time" (recur (nnext remaining)
                                 (assoc options :start-time
                                        (parse-timeline-option arg value timeline/normalize-start-time)))
@@ -98,6 +126,7 @@
           (let [nodes (select-ids (:nodes scopes) (:resources options))]
             (assoc scopes
                    :classes (select-ids (:classes scopes) (:classes options))
+                   :tasks (select-ids (:tasks scopes) (:resources options))
                    :nodes (into {}
                                 (for [[id metrics] nodes]
                                   [id (if (:classes metrics)
@@ -109,7 +138,7 @@
         (update :series #(mapv filter-scopes %)))))
 
 (defn- validation-output [read-result format]
-  (let [value {:schemaVersion 2 :valid false
+  (let [value {:schemaVersion model/schema-version :valid false
                :errors (:errors read-result) :warnings (:warnings read-result)}]
     (if (= format :edn) (pr-str value) (json/encode value))))
 
@@ -121,7 +150,7 @@
                      (contains? data :time) (assoc :time (:time data))
                      (contains? data :value) (assoc :value (:value data))
                      (contains? data :sample) (assoc :sample (:sample data)))]
-    (json/encode {:schemaVersion 2 :valid false :errors [diagnostic]})))
+    (json/encode {:schemaVersion model/schema-version :valid false :errors [diagnostic]})))
 
 (defn execute [args]
   (try
@@ -135,7 +164,12 @@
         (let [read-result (model/read-model (:model-path options))]
           (if-not (:valid? read-result)
             {:exit-code 2 :output (validation-output read-result (:format options))}
-            (let [result (filter-result (simulation/simulate (:model read-result) options) options)
+            (let [experiment? (or (> (long (or (:replications options) 1)) 1)
+                                  (contains? options :relative-error))
+                  result (filter-result
+                          ((if experiment? experiment/run simulation/simulate)
+                           (:model read-result) options)
+                          options)
                   format (:format options)
                   rendered (case format
                              :json (export/json-result result)

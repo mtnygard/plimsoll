@@ -1,0 +1,30 @@
+{:plimsoll/schema-version 3
+ :model/type :layered
+ :id :layered-forwarding
+ :duration 10.0
+ :sample-period 1.0
+ :seed "00000000000000000000000000000001"
+ :resources [{:id :web-cpu :servers 4}
+             {:id :broker :servers 4}
+             {:id :worker-cpu :servers 8}]
+ :tasks
+ [{:id :web :multiplicity 64 :host :web-cpu
+   :entries [{:id :web/handle :activities
+              [{:id :accept :service-time 0.0005}
+               {:id :pipeline
+                :call {:type :synchronous :destination :broker/in}}
+               {:id :respond :service-time 0.0005}]}]}
+  {:id :broker-in :multiplicity 32 :host :broker
+   :entries [{:id :broker/in :activities
+              [{:id :publish :service-time 0.0002
+                :call {:type :forwarding :destination :worker/process}}]}]}
+  {:id :worker :multiplicity 32 :host :worker-cpu
+   :entries [{:id :worker/process :activities
+              [{:id :process :service-time 0.001
+                :call {:type :forwarding :destination :broker/out}}]}]}
+  {:id :broker-out :multiplicity 32 :host :broker
+   :entries [{:id :broker/out :activities
+              [{:id :deliver :service-time 0.0002}]}]}]
+ :workloads
+ [{:id :clients :type :closed :customers 64 :think-time 0.0
+   :entry :web/handle}]}

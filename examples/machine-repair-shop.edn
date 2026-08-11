@@ -3,7 +3,8 @@
 ;; verifies a machine before it returns to service. Times are minutes.
 ;;
 ;; General closed multiserver models use the MVA approximation.
-{:plimsoll/schema-version 2
+{:plimsoll/schema-version 3
+ :model/type :queueing
  :id :machine-repair-shop
  :duration 480.0
  :sample-period 5.0

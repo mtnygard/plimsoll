@@ -2,7 +2,8 @@
 ;; capacity, but the three payment workers receive more work than they can
 ;; complete. The solve should report an unstable model and mark :payment as
 ;; saturated at 125% utilization per server.
-{:plimsoll/schema-version 2
+{:plimsoll/schema-version 3
+ :model/type :queueing
  :id :flash-sale-overload
  :duration 120.0
  :sample-period 1.0

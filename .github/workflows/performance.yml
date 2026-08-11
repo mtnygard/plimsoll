@@ -1,0 +1,40 @@
+name: Controlled performance guardrails
+
+on:
+  workflow_dispatch:
+  schedule:
+    - cron: "17 7 * * *"
+  pull_request:
+    paths:
+      - "src/plimsoll/**"
+      - "test/fixtures/performance/**"
+      - "test/plimsoll/performance_runner.clj"
+
+jobs:
+  benchmark:
+    runs-on: [self-hosted, plimsoll-performance]
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: DeLaGuardo/setup-clojure@13.2
+        with:
+          cli: latest
+      - name: Benchmark pull-request base on the same host
+        if: github.event_name == 'pull_request'
+        shell: bash
+        run: |
+          git worktree add "$RUNNER_TEMP/plimsoll-base" "${{ github.event.pull_request.base.sha }}"
+          (cd "$RUNNER_TEMP/plimsoll-base" && clojure -M:perf --report "$RUNNER_TEMP/plimsoll-base.edn")
+      - name: Enforce absolute floor and same-host regression budget
+        if: github.event_name == 'pull_request'
+        run: clojure -M:perf --compare "${{ runner.temp }}/plimsoll-base.edn" --report performance-report.edn --enforce
+      - name: Enforce controlled-runner absolute floor
+        if: github.event_name != 'pull_request'
+        run: clojure -M:perf --report performance-report.edn --enforce
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: plimsoll-performance-report
+          path: performance-report.edn

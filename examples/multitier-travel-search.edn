@@ -1,0 +1,118 @@
+;; Entirely fictional example: mobile travel-search sessions traverse several
+;; synchronous microservice tiers while finite handler pools remain occupied.
+;; All names and values are synthetic and intended only to demonstrate schema v3.
+{:plimsoll/schema-version 3
+ :model/type :layered
+ :id :multitier-travel-search
+ :duration 60.0
+ :sample-period 1.0
+ :seed "45c48cce2e2d7fbdea1afc51c7c6ad26"
+
+ :resources
+ [{:id :edge-cpu :servers 8}
+  {:id :search-cpu :servers 12}
+  {:id :profile-cpu :servers 6}
+  {:id :profile-store :servers 8}
+  {:id :catalog-cpu :servers 16}
+  {:id :catalog-store :servers 12}
+  {:id :pricing-cpu :servers 12}
+  {:id :price-cache :servers 8}
+  {:id :audit-cpu :servers 4}]
+
+ :tasks
+ [{:id :edge-handlers
+   :multiplicity 96
+   :host :edge-cpu
+   :entries
+   [{:id :edge/search
+     :activities
+     [{:id :authenticate :service-time 0.0008}
+      {:id :invoke-search
+       :call {:type :synchronous :destination :search/find-itineraries}}
+      {:id :encode-response :service-time 0.0007}]}]}
+
+  {:id :search-handlers
+   :multiplicity 64
+   :host :search-cpu
+   :entries
+   [{:id :search/find-itineraries
+     :activities
+     [{:id :parse-criteria :service-time 0.0010}
+      {:id :load-traveler
+       :call {:type :synchronous :destination :profile/get}}
+      {:id :find-options
+       :call {:type :synchronous :destination :catalog/search}}
+      {:id :price-options
+       :call {:type :synchronous :destination :pricing/quote}}
+      {:id :emit-audit
+       :call {:type :asynchronous :destination :audit/record-search}}
+      {:id :rank-results :service-time 0.0018}]}]}
+
+  {:id :profile-handlers
+   :multiplicity 32
+   :host :profile-cpu
+   :entries
+   [{:id :profile/get
+     :activities
+     [{:id :validate-profile-key :service-time 0.0005}
+      {:id :read-profile
+       :call {:type :synchronous :destination :profile-data/read}}
+      {:id :map-profile :service-time 0.0006}]}]}
+
+  {:id :profile-data-sessions
+   :multiplicity :infinite
+   :host :profile-store
+   :entries
+   [{:id :profile-data/read
+     :activities [{:id :lookup-profile :service-time 0.0035}]}]}
+
+  {:id :catalog-handlers
+   :multiplicity 80
+   :host :catalog-cpu
+   :entries
+   [{:id :catalog/search
+     :activities
+     [{:id :normalize-query :service-time 0.0012}
+      {:id :query-catalog
+       :call {:type :synchronous :destination :catalog-data/query}}
+      {:id :hydrate-options :service-time 0.0015}]}]}
+
+  {:id :catalog-data-sessions
+   :multiplicity :infinite
+   :host :catalog-store
+   :entries
+   [{:id :catalog-data/query
+     :activities [{:id :scan-availability :service-time 0.0050}]}]}
+
+  {:id :pricing-handlers
+   :multiplicity 48
+   :host :pricing-cpu
+   :entries
+   [{:id :pricing/quote
+     :activities
+     [{:id :evaluate-rules :service-time 0.0025}
+      {:id :load-reference-rates
+       :call {:type :synchronous :destination :pricing-cache/read}}
+      {:id :assemble-quote :service-time 0.0010}]}]}
+
+  {:id :pricing-cache-clients
+   :multiplicity :infinite
+   :host :price-cache
+   :entries
+   [{:id :pricing-cache/read
+     :activities [{:id :fetch-rates :service-time 0.0008}]}]}
+
+  {:id :audit-workers
+   :multiplicity 16
+   :host :audit-cpu
+   :entries
+   [{:id :audit/record-search
+     :activities [{:id :write-audit-record :service-time 0.0020}]}]}]
+
+ :workloads
+ [{:id :mobile-sessions
+   :type :closed
+   :customers 300
+   :think-time 0.150
+   :response-time-sla 0.300
+   :entry :edge/search}]}

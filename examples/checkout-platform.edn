@@ -1,4 +1,5 @@
-{:plimsoll/schema-version 2
+{:plimsoll/schema-version 3
+ :model/type :queueing
  :id :checkout-platform
  :duration 120.0
  :sample-period 1.0

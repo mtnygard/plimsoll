@@ -739,7 +739,7 @@ function renderTopologySimulationFrame(time = state.simulation.playhead) {
 
   state.lastData.nodes.forEach(node => {
     const card = document.querySelector(`.node[data-node-id="${CSS.escape(node.id)}"]`);
-    const values = bucket.nodes?.[node.id];
+    const values = bucket.nodes?.[node.id] || bucket.tasks?.[node.id];
     if (!card || !values) return;
     const fields = card.querySelectorAll('.metrics strong');
     const labels = card.querySelectorAll('.metrics span');

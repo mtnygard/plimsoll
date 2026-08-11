@@ -27,14 +27,16 @@
 
 (def templates
   {"open"
-   {:plimsoll/schema-version 2
+   {:plimsoll/schema-version 3
+    :model/type :queueing
     :id :open-service
     :resources [{:id :cpu}]
     :classes [{:id :requests :type :open :arrival-rate 20.0 :route [:cpu]
                :demands {:cpu 0.010}}]}
 
    "closed"
-   {:plimsoll/schema-version 2
+   {:plimsoll/schema-version 3
+    :model/type :queueing
     :id :interactive-system
     :resources [{:id :application} {:id :database}]
     :classes [{:id :users :type :closed :customers 20 :think-time 5.0
@@ -42,7 +44,8 @@
                :demands {:application 0.020 :database 0.040}}]}
 
    "mixed"
-   {:plimsoll/schema-version 2
+   {:plimsoll/schema-version 3
+    :model/type :queueing
     :id :mixed-system
     :resources [{:id :application}]
     :classes [{:id :external-requests :type :open :arrival-rate 10.0
@@ -53,7 +56,8 @@
                :demands {:application 0.020}}]}
 
    "msc"
-   {:plimsoll/schema-version 2
+   {:plimsoll/schema-version 3
+    :model/type :queueing
     :id :thread-pool
     :resources [{:id :threads :kind :msc :servers 8}]
     :classes [{:id :virtual-users :type :closed :customers 20 :think-time 0.250
@@ -188,8 +192,11 @@
     (contains? node :arrival-rate)
     (assoc :arrivalRate (finite-number (:arrival-rate node)))))
 
+(defn- model-workloads [model]
+  (if (= :layered (:model/type model)) (:workloads model) (:classes model)))
+
 (defn- bottleneck [solution]
-  (let [nodes (vals (:nodes solution))
+  (let [nodes (concat (vals (:nodes solution)) (vals (:tasks solution)))
         queue-nodes (filter #(not= :delay (:kind %)) nodes)
         candidates (if (seq queue-nodes) queue-nodes nodes)
         node (when (seq candidates)
@@ -221,7 +228,7 @@
                           "Resource utilization per server is at least 0.8"
                           :resource (identifier resource-id)
                           :utilizationPerServer (finite-number utilization))]))))
-         (:nodes solution))
+         (merge (:nodes solution) (:tasks solution)))
         class-warnings
         (mapcat
          (fn [class]
@@ -241,7 +248,7 @@
                           :class (identifier class-id)
                           :responseTime (finite-number response)
                           :responseTimeSla (double sla))]))))
-         (:classes model))]
+         (model-workloads model))]
     (vec
      (concat
       validation-warnings
@@ -249,6 +256,11 @@
         [(warning :approximate-solver
                   "Selected solver is approximate"
                   :method (identifier (:method solution)))])
+      (when (and (contains? solution :converged?) (not (:converged? solution)))
+        [(warning :solver-did-not-converge
+                  "Layered fixed-point solver reached its iteration limit"
+                  :iterations (:iterations solution)
+                  :maxRelativeError (finite-number (:max-relative-error solution)))])
       (when-not (:stable? solution)
         [(warning :unstable-model
                   "Offered workload reaches or exceeds queue capacity")])
@@ -256,7 +268,7 @@
       class-warnings))))
 
 (defn- class-by-name [model class-name]
-  (some #(when (= class-name (identifier (:id %))) %) (:classes model)))
+  (some #(when (= class-name (identifier (:id %))) %) (model-workloads model)))
 
 (defn- evaluate-checks [model solution options]
   (let [failures
@@ -269,7 +281,7 @@
                       "Selected solver is approximate"
                       :method (identifier (:method solution)))])
           (when-let [limit (:max-utilization-per-server options)]
-            (for [[resource-id node] (:nodes solution)
+            (for [[resource-id node] (merge (:nodes solution) (:tasks solution))
                   :let [actual (:utilization-per-server node)]
                   :when (and (not= :delay (:kind node))
                              (number? actual) (> actual limit))]
@@ -303,11 +315,17 @@
                        :class class-name)))))]
     {:passed (empty? failures) :failures failures}))
 
+(defn- entry-result [entry]
+  {:task (identifier (:task entry))
+   :throughput (finite-number (:throughput entry))
+   :responseTime (finite-number (:response-time entry))
+   :holdingTime (finite-number (:holding-time entry))})
+
 (defn solution-view
   "Project a model and solution into the stable machine-output contract."
   ([model solution view] (solution-view model solution view [] {:passed true :failures []}))
   ([model solution view warnings checks]
-  (cond-> {:schemaVersion 2
+  (cond-> {:schemaVersion (:plimsoll/schema-version model)
            :valid true
            :model (identifier (:id model))
            :method (identifier (:method solution))
@@ -315,19 +333,31 @@
            :approximate (boolean (:approximate? solution))
            :bottleneck (bottleneck solution)
            :classes (into (sorted-map)
-                          (for [class (:classes model)]
+                          (for [class (model-workloads model)]
                             [(identifier (:id class))
                              (class-result class
                                            (get-in solution [:classes (:id class)]))]))
            :warnings warnings
            :checks checks}
+    (contains? solution :converged?)
+    (assoc :convergence {:converged (boolean (:converged? solution))
+                         :iterations (:iterations solution)
+                         :maxRelativeError (finite-number (:max-relative-error solution))})
     (= view :full)
     (assoc :nodes (into (sorted-map)
                         (for [[resource-id node] (:nodes solution)]
-                          [(identifier resource-id) (node-result node)]))))))
+                          [(identifier resource-id) (node-result node)])))
+    (and (= view :full) (:tasks solution))
+    (assoc :tasks (into (sorted-map)
+                        (for [[task-id task] (:tasks solution)]
+                          [(identifier task-id) (node-result task)])))
+    (and (= view :full) (:entries solution))
+    (assoc :entries (into (sorted-map)
+                          (for [[entry-id entry] (:entries solution)]
+                            [(identifier entry-id) (entry-result entry)]))))))
 
 (defn solve-model
-  "Validate and solve an in-memory schema-v2 model.
+  "Validate and solve an in-memory supported model.
 
   Returns the same data contract as the CLI without serializing it. An unstable
   model is a successful solve result. Invalid models are returned with
@@ -336,7 +366,7 @@
   ([model-value {:keys [view] :or {view :summary} :as options}]
    (let [prepared (model/prepare-model model-value)]
      (if-not (:valid? prepared)
-       {:schemaVersion 2
+       {:schemaVersion (or (:plimsoll/schema-version model-value) model/schema-version)
         :valid false
         :errors (vec (:errors prepared))
         :warnings (vec (:warnings prepared))}
@@ -348,7 +378,7 @@
                                            (:warnings prepared))]
            (solution-view normalized solution view warnings checks))
          (catch Exception error
-           {:schemaVersion 2
+           {:schemaVersion (or (:plimsoll/schema-version model-value) model/schema-version)
             :valid true
             :solved false
             :errors [{:path [] :code :solver-error
@@ -363,7 +393,7 @@
   (if (some #(= ["--format" "edn"] %) (partition 2 1 args)) :edn :json))
 
 (defn- validation-output [result]
-  {:schemaVersion 2
+  {:schemaVersion (or (get-in result [:model :plimsoll/schema-version]) model/schema-version)
    :valid (boolean (:valid? result))
    :model (some-> result :model :id identifier)
    :errors (vec (:errors result))
@@ -380,7 +410,7 @@
     (catch Exception error
       {:exit-code 3
        :output (render format
-                       {:schemaVersion 2
+                       {:schemaVersion (:plimsoll/schema-version model-value)
                         :valid true
                         :solved false
                         :errors [{:path [] :code :solver-error
@@ -417,7 +447,7 @@
      (catch Exception error
        (let [data (ex-data error)
              format (requested-format args)
-             output {:schemaVersion 2
+             output {:schemaVersion model/schema-version
                      :valid false
                      :errors [{:path []
                                :code (identifier (or (:code data) :invalid-input))

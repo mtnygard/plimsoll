@@ -19,7 +19,9 @@ the compact operational contract. For explanations and examples, see
 
 For telemetry-derived work, review the study and accept an immutable baseline
 before solving. Treat `models/baseline-vNNN.edn` exactly like any other
-schema-v2 model; provenance, assumptions, and agent proposals remain beside it
+ordinary queueing model; legacy schema-v2 discovery baselines remain readable,
+while new hand-authored models should use schema v3. Provenance, assumptions,
+and agent proposals remain beside it
 in the study and must not be copied into the model.
 
 For a hard acceptance gate:
@@ -31,7 +33,8 @@ clojure -M:solve --model model.edn --format json --view summary --require-stable
 ## Minimal Valid Model
 
 ```clojure
-{:plimsoll/schema-version 2
+{:plimsoll/schema-version 3
+ :model/type :queueing
  :id :api-service
  :resources [{:id :cpu}]
  :classes [{:id :requests
@@ -51,7 +54,8 @@ Top level:
 
 | Key | Required | Value |
 | --- | --- | --- |
-| `:plimsoll/schema-version` | yes | `2` |
+| `:plimsoll/schema-version` | yes | `3` |
+| `:model/type` | layered models | `:queueing` (default) or `:layered` |
 | `:id` | yes | unique model identifier, preferably a keyword |
 | `:resources` | yes | non-empty vector of resource maps |
 | `:classes` | yes | non-empty vector of workload maps |
@@ -114,6 +118,7 @@ Do not put a method in the model. Plimsoll selects it.
 | closed; ordinary queue with `:servers > 1` | `closed-multiclass-mva-approx` | no |
 | one closed class + one `:msc` resource | `closed-single-msc-fesc` | yes |
 | both open and closed classes | `mixed-open-closed-mva-approx` | no |
+| layered tasks, entries, and calls | `layered-fixed-point` | no; reports convergence diagnostics |
 
 Any other use of `:msc` is invalid.
 
@@ -140,7 +145,7 @@ Token-efficient summary output:
 
 ```json
 {
-  "schemaVersion": 2,
+  "schemaVersion": 3,
   "valid": true,
   "model": "api-service",
   "method": "open-queueing-network",
@@ -227,6 +232,7 @@ clojure -M:simulate --model model.edn --duration 300 --sample-period 1 --format 
 clojure -M:simulate --model model.edn --format csv --output metrics.csv
 clojure -M:simulate --model model.edn --format png --output dashboard.png
 clojure -M:simulate --model model.edn --start-time 2026-07-20T13:00:00Z --display-time-zone America/Chicago --time-unit seconds
+clojure -M:simulate --model model.edn --replications 24 --threads 4 --confidence 0.95 --relative-error 0.05
 ```
 
 The result records a 128-bit hexadecimal seed. Pass that seed with `--seed` to
@@ -236,6 +242,12 @@ the provider, library version, and engine version.
 
 Optional `:start-time`, `:display-time-zone`, and `:time-unit` fields map
 relative buckets to wall-clock labels without changing simulation ordering.
+Use `--max-events` and `--max-wall-time-ms` for hard run budgets. Replication
+seeds are derived deterministically from the recorded base seed; confidence
+stopping is evaluated between parallel waves.
+
+For nested synchronous call trees, queue bridges, and finite handler pools, use
+schema-v3 layered tasks and entries. See [`layered-models.md`](layered-models.md).
 
 ## Correction Loop
 
@@ -256,7 +268,7 @@ When approximate but exactness is required:
 
 ## Canonical References
 
-- Machine-readable schema: [`../schemas/plimsoll/model-schema-v2.edn`](../schemas/plimsoll/model-schema-v2.edn)
+- Machine-readable schema: [`../schemas/plimsoll/model-schema-v3.edn`](../schemas/plimsoll/model-schema-v3.edn)
 - Full model guide: [`model-files.md`](model-files.md)
 - Domain examples: [`../examples`](../examples)
 - Core solver behavior: [`../src/plimsoll/core.clj`](../src/plimsoll/core.clj)

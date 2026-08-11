@@ -13,10 +13,66 @@
               :route [:cpu]
               :demands {:cpu 0.1}}]})
 
+(def minimal-v3-model
+  (assoc minimal-model :plimsoll/schema-version 3))
+
+(def minimal-layered-model
+  {:plimsoll/schema-version 3
+   :model/type :layered
+   :id :nested
+   :resources [{:id :web-cpu :servers 2}
+               {:id :database}]
+   :tasks
+   [{:id :web
+     :multiplicity 4
+     :host :web-cpu
+     :entries
+     [{:id :web/handle
+       :activities
+       [{:id :accept :service-time 0.01}
+        {:id :query :call {:type :synchronous
+                           :destination :database/query}}
+        {:id :respond :service-time 0.01}]}]}
+    {:id :database-task
+     :host :database
+     :entries
+     [{:id :database/query
+       :activities [{:id :execute :service-time 0.05}]}]}]
+   :workloads
+   [{:id :bff :type :closed :customers 8 :think-time 0.0
+     :entry :web/handle}]})
+
 (deftest published-schema-is-readable-and-versioned
-  (let [schema (-> "plimsoll/model-schema-v2.edn" io/resource slurp edn/read-string)]
+  (let [schema (-> "plimsoll/model-schema-v3.edn" io/resource slurp edn/read-string)]
     (is (= :plimsoll/model (:schema schema)))
     (is (= model/schema-version (:schema-version schema)))))
+
+(deftest schema-v2-remains-readable-and-v3-is-canonical
+  (is (:valid? (model/prepare-model minimal-model)))
+  (let [prepared (model/prepare-model minimal-v3-model)]
+    (is (:valid? prepared))
+    (is (= :queueing (get-in prepared [:model :model/type])))))
+
+(deftest layered-models-validate-and-normalize
+  (let [prepared (model/prepare-model minimal-layered-model)]
+    (is (:valid? prepared))
+    (is (= 1 (get-in prepared [:model :tasks 1 :multiplicity])))
+    (is (= 1.0 (get-in prepared [:model :tasks 0 :entries 0
+                                 :activities 1 :call :visits])))))
+
+(deftest layered-model-validation-covers-references-and-blocking-cycles
+  (testing "unknown call entry"
+    (let [prepared (model/prepare-model
+                    (assoc-in minimal-layered-model
+                              [:tasks 0 :entries 0 :activities 1 :call :destination]
+                              :missing/entry))]
+      (is (some #(= :unknown-entry (:code %)) (:errors prepared)))))
+  (testing "blocking cycle"
+    (let [cyclic (-> minimal-layered-model
+                     (assoc-in [:tasks 1 :entries 0 :activities 0 :call]
+                               {:type :synchronous :destination :web/handle}))
+          prepared (model/prepare-model cyclic)]
+      (is (some #(= :blocking-call-cycle (:code %)) (:errors prepared))))))
 
 (deftest valid-models-are-normalized
   (let [result (model/prepare-model minimal-model)]

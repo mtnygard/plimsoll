@@ -11,7 +11,8 @@
 ;; Note: visits correctly contribute load to every queue. The current analytic
 ;; solver adds residence times, so the reported end-to-end response time is a
 ;; conservative sum rather than the maximum latency of parallel branches.
-{:plimsoll/schema-version 2
+{:plimsoll/schema-version 3
+ :model/type :queueing
  :id :product-page-cache-and-fanout
  :duration 120.0
  :sample-period 1.0

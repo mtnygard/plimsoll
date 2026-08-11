@@ -1,0 +1,51 @@
+{:plimsoll/schema-version 3
+ :model/type :layered
+ :id :layered-depth-10
+ :duration 10.0
+ :sample-period 1.0
+ :seed "00000000000000000000000000000001"
+ :resources
+ [{:id :cpu-1} {:id :cpu-2} {:id :cpu-3} {:id :cpu-4} {:id :cpu-5}
+  {:id :cpu-6} {:id :cpu-7} {:id :cpu-8} {:id :cpu-9} {:id :cpu-10}]
+ :tasks
+ [{:id :task-1 :multiplicity 128 :host :cpu-1
+   :entries [{:id :entry-1 :activities
+              [{:id :work-1 :service-time 0.0001
+                :call {:type :synchronous :destination :entry-2}}]}]}
+  {:id :task-2 :multiplicity 128 :host :cpu-2
+   :entries [{:id :entry-2 :activities
+              [{:id :work-2 :service-time 0.0001
+                :call {:type :synchronous :destination :entry-3}}]}]}
+  {:id :task-3 :multiplicity 128 :host :cpu-3
+   :entries [{:id :entry-3 :activities
+              [{:id :work-3 :service-time 0.0001
+                :call {:type :synchronous :destination :entry-4}}]}]}
+  {:id :task-4 :multiplicity 128 :host :cpu-4
+   :entries [{:id :entry-4 :activities
+              [{:id :work-4 :service-time 0.0001
+                :call {:type :synchronous :destination :entry-5}}]}]}
+  {:id :task-5 :multiplicity 128 :host :cpu-5
+   :entries [{:id :entry-5 :activities
+              [{:id :work-5 :service-time 0.0001
+                :call {:type :synchronous :destination :entry-6}}]}]}
+  {:id :task-6 :multiplicity 128 :host :cpu-6
+   :entries [{:id :entry-6 :activities
+              [{:id :work-6 :service-time 0.0001
+                :call {:type :synchronous :destination :entry-7}}]}]}
+  {:id :task-7 :multiplicity 128 :host :cpu-7
+   :entries [{:id :entry-7 :activities
+              [{:id :work-7 :service-time 0.0001
+                :call {:type :synchronous :destination :entry-8}}]}]}
+  {:id :task-8 :multiplicity 128 :host :cpu-8
+   :entries [{:id :entry-8 :activities
+              [{:id :work-8 :service-time 0.0001
+                :call {:type :synchronous :destination :entry-9}}]}]}
+  {:id :task-9 :multiplicity 128 :host :cpu-9
+   :entries [{:id :entry-9 :activities
+              [{:id :work-9 :service-time 0.0001
+                :call {:type :synchronous :destination :entry-10}}]}]}
+  {:id :task-10 :multiplicity 128 :host :cpu-10
+   :entries [{:id :entry-10 :activities
+              [{:id :work-10 :service-time 0.0001}]}]}]
+ :workloads
+ [{:id :clients :type :closed :customers 100 :think-time 0.0 :entry :entry-1}]}
