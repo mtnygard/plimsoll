@@ -1,6 +1,6 @@
-;; Entirely fictional example: mobile travel-search sessions traverse several
+;; Mobile travel-search sessions traverse several
 ;; synchronous microservice tiers while finite handler pools remain occupied.
-;; All names and values are synthetic and intended only to demonstrate schema v3.
+
 {:plimsoll/schema-version 3
  :model/type :layered
  :id :multitier-travel-search
