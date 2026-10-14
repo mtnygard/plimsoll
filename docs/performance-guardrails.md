@@ -35,9 +35,10 @@ resource dispatches, metric state updates, and activation allocation/reuse.
 ## Enforcement tiers
 
 Pull requests run small deterministic correctness cases, complexity probes,
-and candidate-versus-base performance comparisons. Nightly jobs run the full
-fixture corpus, allocation and retained-memory probes, ten-million-event runs,
-and statistical stopping tests. Releases publish the complete benchmark report.
+and candidate-versus-base performance comparisons. The controlled performance
+workflow runs on pull requests and pushes to `master` that change engine sources,
+performance fixtures, or the benchmark runner, and can also be triggered manually.
+It has no scheduled runs. Releases publish the complete benchmark report.
 
 Baselines never update automatically. A baseline change must be reviewed as an
 explicit performance-contract change with a rationale.
