@@ -19,10 +19,10 @@ jobs:
     runs-on: [self-hosted, plimsoll-performance]
     timeout-minutes: 15
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           fetch-depth: 0
-      - uses: DeLaGuardo/setup-clojure@13.2
+      - uses: DeLaGuardo/setup-clojure@13.8.0
         with:
           cli: latest
       - name: Benchmark pull-request base on the same host
@@ -37,7 +37,7 @@ jobs:
       - name: Enforce controlled-runner absolute floor
         if: github.event_name != 'pull_request'
         run: clojure -M:perf --report performance-report.edn --enforce
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         if: always()
         with:
           name: plimsoll-performance-report
