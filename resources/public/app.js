@@ -16,11 +16,16 @@ const state = {
   dirty: false,
   editingNodeId: null,
   lastData: null,
-  simulation: { jobId: null, result: null, range: null, hoverTime: null,
+  simulation: newSimulation()
+};
+
+function newSimulation() {
+  return { jobId: null, result: null, range: null, hoverTime: null,
     frame: null, running: false, initialized: false, model: null, pendingModel: null,
     playhead: 0, playing: false, playbackFrame: null, lastPlaybackAt: null,
-    hidden: new Map(), drag: null, pollTimer: null }
-};
+    hidden: new Map(), drag: null, pollTimer: null };
+}
+
 const $ = (selector) => document.querySelector(selector);
 const palette = ['#147660', '#3165aa', '#b26714', '#8b5b91', '#b84d42', '#087d91', '#a42b64'];
 const unitSymbols = {milliseconds: 'ms', seconds: 's', minutes: 'min', hours: 'h'};
@@ -512,6 +517,7 @@ function render(data) {
     ...(tasks ? [count(tasks, 'task')] : []), count(data.classes.length, 'workload')].join(' · ');
   $('#orientation').value = state.orientation;
   $('#edit-parameters').disabled = $('#solve-button').disabled = false;
+  $('#download-model').disabled = false;
   if (!state.simulation.initialized && data.simulation) {
     state.simulation.initialized = true;
     $('#simulation-options').open = !!(data.simulation.seed || data.simulation.startTime || data.simulation.displayTimeZone);
@@ -529,6 +535,116 @@ function render(data) {
   renderClasses(data.classes);
   updateDirtyState();
 }
+
+function modelHeaders() {
+  return {'Content-Type': 'application/edn; charset=utf-8', 'X-Plimsoll-Revision': state.lastData.revision};
+}
+
+function simulationEdits() {
+  const original = state.lastData.simulation;
+  return Object.fromEntries(Object.entries(simulationSettings()).filter(([key, value]) => value !== original[key]));
+}
+
+function syncFileActions() {
+  $('#upload-model').disabled = state.simulation.running || $('#solve-button').disabled;
+  $('#upload-hint').hidden = !state.simulation.running;
+}
+
+function fileMessage(message = '', error = false) {
+  $('#file-message').hidden = !message;
+  $('#file-message').classList.toggle('error', error);
+  $('#file-message button').hidden = !error;
+  $('#file-message span').textContent = message;
+}
+
+async function fileError(response) {
+  const {error, errors = []} = await response.json();
+  const details = errors.map(({path, message}) => path.length > 1 ? `${path.join(' → ')} · ${message}` : message);
+  return new Error([error, ...details].join('\n'));
+}
+
+function replaceModel(data) {
+  // A successful upload starts a new workbench, even when model IDs match.
+  showModel();
+  clearTimeout(state.simulation.pollTimer);
+  state.simulation = newSimulation();
+  $('#simulation-dashboard').hidden = $('#simulation-tooltip').hidden = true;
+  $('#simulation-status').textContent = $('#simulation-seed-label').textContent = '';
+  $('#simulation-playback-rate').value = '10';
+  state.autoFit = true;
+  state.overview = false;
+  state.pan = null;
+  render(data);
+}
+
+const files = $('#model-files');
+function closeFiles() {
+  files.open = false;
+  files.querySelector('summary').focus();
+}
+
+document.addEventListener('click', event => {
+  if (!files.contains(event.target)) files.open = false;
+});
+files.addEventListener('keydown', event => {
+  if (event.key === 'Escape') closeFiles();
+});
+files.querySelector('a').addEventListener('click', closeFiles);
+$('#file-message button').addEventListener('click', () => fileMessage());
+$('#upload-model').addEventListener('click', () => {
+  closeFiles();
+  $('#model-file').click();
+});
+
+$('#model-file').addEventListener('change', async event => {
+  const [file] = event.target.files;
+  event.target.value = '';
+  if (!file) return;
+  const edited = state.dirty || Object.keys(simulationEdits()).length;
+  if (edited && !window.confirm(`Replace the current model with ${file.name}? Your edits will be lost.`)) return;
+  fileMessage(`Opening ${file.name}…`);
+  $('header').inert = true;
+  document.querySelectorAll('main > section').forEach(section => { section.inert = true; });
+  try {
+    const response = await fetch('/api/model', {method: 'PUT', headers: modelHeaders(), body: file});
+    if (!response.ok) throw await fileError(response);
+    replaceModel(await response.json());
+    fileMessage();
+  } catch (error) {
+    fileMessage(`${file.name} · ${error.message}`, true);
+  } finally {
+    $('header').inert = false;
+    document.querySelectorAll('main > section').forEach(section => { section.inert = false; });
+    files.querySelector('summary').focus();
+  }
+});
+
+$('#download-model').addEventListener('click', async () => {
+  closeFiles();
+  fileMessage();
+  if (!validParameters()) return;
+  const simulation = simulationEdits();
+  if (Object.values(simulation).some(Number.isNaN)) {
+    fileMessage('Enter numbers for duration, sample interval and warm-up before downloading.', true);
+    return;
+  }
+  const draft = state.dirty || Object.keys(simulation).length;
+  try {
+    const response = await fetch('/api/model.edn', {
+      method: draft ? 'POST' : 'GET',
+      headers: modelHeaders(),
+      body: draft ? encodeEdn({parameters: state.dirty ? state.parameters : null, simulation}) : undefined
+    });
+    if (!response.ok) throw await fileError(response);
+    const link = document.createElement('a');
+    link.href = URL.createObjectURL(await response.blob());
+    link.download = response.headers.get('Content-Disposition')?.match(/filename="([^"]+)"/)?.[1] || 'model.edn';
+    link.click();
+    setTimeout(() => URL.revokeObjectURL(link.href), 1000);
+  } catch (error) {
+    fileMessage(error.message, true);
+  }
+});
 
 function setStatus(kind, label) {
   $('#solver-status').className = kind;
@@ -605,27 +721,33 @@ $('#reset-parameters').addEventListener('click', () => {
   updateDirtyState();
 });
 
-async function solveModel() {
+function validParameters() {
   const form = $('#parameter-form');
   const invalidInlineInput = document.querySelector('.inline-node-editor input:invalid');
   if (invalidInlineInput) {
     invalidInlineInput.reportValidity();
     invalidInlineInput.focus();
-    return;
+    return false;
   }
   if (!form.checkValidity()) {
     if (!$('#parameter-panel').open) openParameterPanel();
     form.reportValidity();
-    return;
+    return false;
   }
+  return true;
+}
+
+async function solveModel() {
+  if (!validParameters()) return;
   showModel();
   const buttons = [$('#solve-button'), $('#solve-parameters')];
   buttons.forEach(button => { button.disabled = true; });
+  syncFileActions();
   setSolveProgress('running', 'Solving network…');
   try {
     const response = await fetch('/api/solve', {
       method: 'POST',
-      headers: { 'Content-Type': 'application/edn; charset=utf-8' },
+      headers: modelHeaders(),
       body: state.parameters ? encodeEdn(state.parameters) : ''
     });
     const data = await response.json();
@@ -633,7 +755,10 @@ async function solveModel() {
     $('#parameter-panel').close();
     render(data);
   } catch (error) { setSolveProgress('error', error.message); }
-  finally { buttons.forEach(button => { button.disabled = false; }); }
+  finally {
+    buttons.forEach(button => { button.disabled = false; });
+    syncFileActions();
+  }
 }
 
 $('#solve-button').addEventListener('click', solveModel);
@@ -749,6 +874,7 @@ graphElement.addEventListener('keydown', event => {
 const simulationCanvases = [...document.querySelectorAll('.simulation-panel canvas')];
 function syncSimulationControls() {
   const sim = state.simulation;
+  syncFileActions();
   const stale = sim.result && sim.model !== JSON.stringify(state.parameters);
   $('#simulation-note').hidden = !state.dirty;
   $('#simulation-stale').hidden = !stale;
@@ -1140,14 +1266,21 @@ async function pollSimulation() {
   }
 }
 
+function simulationSettings() {
+  return {
+    duration: $('#sim-duration').valueAsNumber,
+    samplePeriod: $('#sim-period').valueAsNumber,
+    warmUp: $('#sim-warmup').valueAsNumber,
+    seed: $('#sim-seed').value.trim() || null,
+    startTime: $('#sim-start-time').value.trim() || null,
+    displayTimeZone: $('#sim-time-zone').value.trim() || null,
+    timeUnit: $('#sim-time-unit').value
+  };
+}
+
 async function runSimulation() {
-  const duration = $('#sim-duration').valueAsNumber;
-  const samplePeriod = $('#sim-period').valueAsNumber;
-  const warmUp = $('#sim-warmup').valueAsNumber;
-  const seed = $('#sim-seed').value.trim();
-  const startTime = $('#sim-start-time').value.trim();
-  const displayTimeZone = $('#sim-time-zone').value.trim();
-  const timeUnit = $('#sim-time-unit').value;
+  const settings = simulationSettings();
+  const {duration, samplePeriod, warmUp, seed, startTime, displayTimeZone} = settings;
   let validZone = true;
   try { if (displayTimeZone) new Intl.DateTimeFormat('en', {timeZone: displayTimeZone}); }
   catch (_) { validZone = false; }
@@ -1175,9 +1308,8 @@ async function runSimulation() {
   setSimulationStatus('running', 'Starting simulation…');
   try {
     const response = await fetch('/api/simulations', {
-      method: 'POST', headers: {'Content-Type': 'application/edn; charset=utf-8'},
-      body: encodeEdn({duration, samplePeriod, warmUp, seed: seed || null,
-        startTime: startTime || null, displayTimeZone: displayTimeZone || null, timeUnit})
+      method: 'POST', headers: modelHeaders(),
+      body: encodeEdn(settings)
     });
     const job = await response.json();
     if (!response.ok) throw new Error(job.error || 'Could not start simulation');

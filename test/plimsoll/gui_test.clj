@@ -1,6 +1,8 @@
 (ns plimsoll.gui-test
   (:require [plimsoll.core :as pdq]
             [plimsoll.gui :as gui]
+            [plimsoll.json :as json]
+            [plimsoll.model :as model]
             [plimsoll.simulation :as simulation]
             [clojure.java.io :as io]
             [clojure.string :as str]
@@ -164,6 +166,77 @@
     (is (str/includes? javascript "setSimulationPlayhead"))
     (is (str/includes? javascript "renderTopologySimulationFrame"))))
 
+(defn- model-request [client url method path & [body revision]]
+  (let [builder (HttpRequest/newBuilder (URI/create (str url path)))]
+    (when revision (.header builder "X-Plimsoll-Revision" revision))
+    (.send client
+           (-> builder
+               (.header "Content-Type" "application/edn")
+               (.method method (if body (HttpRequest$BodyPublishers/ofString body)
+                                   (HttpRequest$BodyPublishers/noBody)))
+               (.build))
+           (HttpResponse$BodyHandlers/ofString))))
+
+(defn- downloaded-model [response]
+  (is (= 200 (.statusCode response)))
+  (is (str/starts-with? (.orElse (.firstValue (.headers response) "Content-Type") "")
+                        "application/edn"))
+  (is (str/starts-with? (.orElse (.firstValue (.headers response) "Content-Disposition") "")
+                        "attachment;"))
+  (let [result (model/read-model "-" (java.io.StringReader. (.body response)))]
+    (is (:valid? result) (pr-str (:errors result)))
+    (:model result)))
+
+(deftest workbench-model-files-round-trip
+  (let [{:keys [url stop]} (gui/start! (gui/demo-model) {:port 0})
+        request (partial model-request (HttpClient/newHttpClient) url)
+        current #(downloaded-model (request "GET" "/api/model.edn"))]
+    (try
+      (let [starter (request "GET" "/api/starter.edn")
+            template (downloaded-model starter)
+            solved (.body (request "POST" "/api/solve"))
+            revision (get (json/decode solved) "revision")]
+        (is (str/includes? (.body starter) ";;"))
+        (is (:stable? (pdq/solve template)))
+        (is (= (gui/demo-model) (current)))
+        (testing "a rejected upload preserves the model and its solution"
+          (doseq [invalid ["" "{" "{:id :missing}" "#=(+ 1 2)" (str (.body starter) " {}")]]
+            (let [response (request "PUT" "/api/model" invalid)]
+              (is (= 400 (.statusCode response)))
+              (is (seq (get (json/decode (.body response)) "errors")))))
+          (is (= solved (.body (request "GET" "/api/model")))))
+        (testing "opening a valid model clears results and invalidates older tabs"
+          (let [response (request "PUT" "/api/model" (.body starter) revision)]
+            (is (= 200 (.statusCode response)))
+            (is (nil? (get-in (json/decode (.body response)) ["model" "method"])))
+            (is (= 409 (.statusCode (request "POST" "/api/solve" "{}" revision))))
+            (is (= template (current)))))
+        (testing "draft settings are exported without mutating the server"
+          (let [draft {:parameters {:resources [{:id "api" :servers 5}]}
+                       :simulation {:timeUnit "minutes" :duration 80}}
+                file (downloaded-model (request "POST" "/api/model.edn" (pr-str draft)))]
+            (is (= (-> template
+                       (assoc :time-unit :minutes :duration 80)
+                       (assoc-in [:resources 0 :servers] 5))
+                   file))
+            (is (= template (current)))))
+        (testing "layered tasks, calls, and run settings survive export"
+          (let [path "examples/multitier-travel-search.edn"]
+            (is (= 200 (.statusCode (request "PUT" "/api/model" (slurp path)))))
+            (is (= (gui/read-model path) (current))))))
+      (finally (stop)))))
+
+(deftest parameter-edits-retain-demand-simulation-settings
+  (let [path [:classes 0 :demands :cpu :simulation]
+        original (assoc-in test-model [:classes 0 :demands :cpu]
+                           {:service-time 0.1
+                            :simulation {:service-time {:distribution :deterministic :value 0.2}}})
+        edits (assoc-in (:parameters (gui/graph-data original))
+                        [:classes 0 :demands 0 :serviceTime] 0.3)
+        edited (gui/apply-parameters original edits)]
+    (is (= 0.3 (get-in edited [:classes 0 :demands :cpu :service-time])))
+    (is (= (get-in original path) (get-in edited path)))))
+
 (deftest server-exposes-model-and-solve-endpoints
   (let [{:keys [url stop]} (gui/start! test-model {:port 0})
         client (HttpClient/newHttpClient)
@@ -270,7 +343,8 @@
         (try
           (let [first (post "{:duration 0.1 :samplePeriod 0.1 :seed \"00000000000000000000000000000001\"}")
                 first-id (second (re-find #"\"id\":\"([^\"]+)\"" (.body first)))
-                conflict (post "{:duration 0.1 :samplePeriod 0.1}")]
+                conflict (post "{:duration 0.1 :samplePeriod 0.1}")
+                upload (model-request client url "PUT" "/api/model" (pr-str (gui/demo-model)))]
             (.countDown first-run-release)
             (let [completed (poll first-id #"\"status\":\"complete\"")
                   second-response (post "{:duration 2.0 :samplePeriod 0.1 :seed \"00000000000000000000000000000002\"}")
@@ -288,6 +362,7 @@
                   failed (poll third-id #"\"status\":\"failed\"")]
               (is (= 202 (.statusCode first)))
               (is (= 409 (.statusCode conflict)))
+              (is (= 409 (.statusCode upload)))
               (is (re-find #"\"status\":\"complete\"" completed))
               (is (= 202 (.statusCode second-response)))
               (is (= 202 (.statusCode cancel-response)))

@@ -1,0 +1,33 @@
+;; Plimsoll starter model
+;; Save a copy as UTF-8 EDN. You can upload and solve this example as written.
+;; Keep one map in the file. Text after ;; is a comment.
+;; The top-level map requires :plimsoll/schema-version, :id, :resources and :classes.
+{:plimsoll/schema-version 3
+ :model/type :queueing
+ :id :my-service                 ;; Give your model a name.
+ :time-unit :seconds             ;; Use the same unit for all rates and times.
+
+ ;; Define at least one resource. Each resource needs a unique :id.
+ ;; A resource defaults to a queue with one server.
+ :resources [{:id :api :servers 2}
+             {:id :database}]
+
+ ;; Define at least one workload. Each class needs a unique :id, a :type,
+ ;; a :route, :demands and either :arrival-rate (open) or :customers (closed).
+ :classes
+ [{:id :requests
+   :type :open
+   :arrival-rate 20.0            ;; Requests per second for an open workload.
+   ;; For a closed workload, change :type to :closed and replace
+   ;; :arrival-rate with :customers 10 and optional :think-time 1.0.
+
+   ;; List each resource in :demands exactly once in :route, in visit order.
+   :route [:api :database]
+   :demands
+   {:api 0.010                   ;; Total service per request (10 ms).
+    :database {:visits 2.0       ;; Two visits of 3 ms each, or 6 ms total.
+               :service-time 0.003}}}]
+
+ ;; Optional simulation settings, in seconds.
+ :duration 60.0
+ :sample-period 1.0}

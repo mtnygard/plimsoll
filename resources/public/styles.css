@@ -1,3 +1,32 @@
+#model-files { position: relative; flex: none; }
+#model-files summary {
+  display: flex; align-items: center; justify-content: center; gap: 10px;
+  min-height: 38px; padding: 8px 14px; color: var(--ink); border: 1px solid #b7c9c2; border-radius: 6px;
+}
+#model-files summary::-webkit-details-marker { display: none; }
+#model-files summary::after {
+  content: ""; width: 6px; height: 6px; border: solid currentColor; border-width: 0 1.5px 1.5px 0;
+  transform: translateY(-2px) rotate(45deg);
+}
+#model-files[open] summary::after { transform: translateY(2px) rotate(225deg); }
+#model-files[open] summary, #model-files summary:hover { background: var(--soft); border-color: var(--green); }
+.file-actions {
+  position: absolute; z-index: 2; top: calc(100% + 5px); left: 0; width: 228px; padding: 6px;
+  background: white; border: 1px solid var(--line); border-radius: 8px; box-shadow: 0 4px 16px #162d2a1a;
+}
+.file-actions button, .file-actions a, .file-actions p {
+  display: block; width: 100%; text-align: left; padding: 10px 12px; border: 0;
+}
+.file-actions a { color: var(--ink); font-size: 14px; font-weight: 600; text-decoration: none; border-radius: 6px; }
+.file-actions a:hover { background: var(--soft); }
+#file-message { display: flex; align-items: start; justify-content: space-between; gap: 12px; margin-top: 16px; }
+#file-message span { white-space: pre-line; overflow-wrap: anywhere; }
+@media (max-width: 480px) {
+  .topbar .actions { gap: 6px; flex-wrap: nowrap; align-items: stretch; }
+  .actions > button, #model-files summary { padding-inline: 6px; font-size: 13px; white-space: normal; }
+  #model-files summary { height: 100%; gap: 6px; }
+}
+
 #model-title, .node h3, .legend-item, tbody th, .capacity-row span, .parameter-group h3, .demand-name, .inline-editor-heading, .inline-demand-name { text-transform: capitalize; }
 .graph-toolbar, .graph-toolbar label, .graph-caption, .legend, .legend-item, .solver-line { display: flex; flex-wrap: wrap; align-items: center; }
 .graph-toolbar { margin-left: auto; gap: 5px; }

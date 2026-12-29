@@ -10,6 +10,7 @@
             [plimsoll.study-web :as study-web]
             [clojure.edn :as edn]
             [clojure.java.io :as io]
+            [clojure.pprint :as pprint]
             [clojure.string :as str])
   (:import [com.sun.net.httpserver HttpExchange HttpHandler HttpServer]
            [java.net InetSocketAddress]
@@ -20,6 +21,7 @@
 (def ^:private usage
   (str "Plimsoll queueing-network GUI\n\n"
        "Usage:\n"
+       "  java -jar plimsoll-standalone.jar [options]  (open the demo model)\n"
        "  java -jar plimsoll-standalone.jar --model MODEL.edn [options]\n"
        "  java -jar plimsoll-standalone.jar --study STUDY-DIR [options]\n"
        "  java -jar plimsoll-standalone.jar MODEL.edn [options]\n\n"
@@ -266,9 +268,10 @@
                                :let [demand-input (get demand-inputs (identifier resource-id))]]
                            (if demand-input
                              [resource-id
-                              {:visits (double (numeric-parameter! "visits" (:visits demand-input) #(>= % 0)))
-                               :service-time (double (numeric-parameter! "service time"
-                                                                        (:serviceTime demand-input) #(>= % 0)))}]
+                              (assoc (if (map? entry) entry {})
+                                     :visits (double (numeric-parameter! "visits" (:visits demand-input) #(>= % 0)))
+                                     :service-time (double (numeric-parameter! "service time"
+                                                                              (:serviceTime demand-input) #(>= % 0))))]
                              [resource-id entry])))]
                (assoc updated :demands demands))
              class))
@@ -501,11 +504,43 @@
     (contains? input :display-time-zone) (assoc :display-time-zone (:display-time-zone input))
     (contains? input :timeUnit) (assoc :time-unit (some-> (:timeUnit input) keyword))
     (contains? input :time-unit) (assoc :time-unit (some-> (:time-unit input) keyword))
-    (and (contains? input :seed) (some? (:seed input)) (not= "" (:seed input)))
-    (assoc :seed (:seed input))))
+    (contains? input :seed) (assoc :seed (not-empty (:seed input)))))
 
 (defn- active-job? [job]
   (= :running (:status job)))
+
+(defn- download! [exchange filename text]
+  (.set (.getResponseHeaders exchange) "Content-Disposition"
+        (str "attachment; filename=\"" filename "\""))
+  (respond! exchange 200 "application/edn; charset=utf-8" text))
+
+(defn- uploaded-model [exchange]
+  ;; Only the request body is input. Never interpret a client filename as a path.
+  (with-open [reader (io/reader (.getRequestBody exchange) :encoding "UTF-8")]
+    (let [{:keys [valid? model errors]} (schema-model/read-model "-" reader)]
+      (when-not valid?
+        (throw (ex-info "Could not open model" {:errors errors})))
+      model)))
+
+(defn- download-model! [exchange model {:keys [parameters simulation]}]
+  ;; Apply draft edits to a copy, without solving or changing the running model.
+  (let [draft (if parameters (apply-parameters model parameters) model)
+        edited (reduce-kv (fn [m k v] (if (nil? v) (dissoc m k) (assoc m k v)))
+                          draft (simulation-options simulation))
+        text (binding [*print-namespace-maps* false *print-length* nil *print-level* nil]
+               (with-out-str (pprint/pprint edited)))
+        {:keys [valid? errors]} (schema-model/read-model "-" (java.io.StringReader. text))
+        filename (str/replace (identifier (:id edited)) #"[^A-Za-z0-9_-]+" "-")]
+    (when-not valid?
+      (throw (ex-info "Could not export model" {:errors errors})))
+    (download! exchange (str (if (str/blank? filename) "model" filename) ".edn") text)))
+
+(defn- model-view [{:keys [model solution revision]}]
+  (encode-json (assoc (graph-data model solution) :revision revision)))
+
+(defn- require-current! [workbench snapshot]
+  (when-not (identical? @workbench snapshot)
+    (throw (ex-info "The model changed. Reload the page and try again." {:status 409}))))
 
 (defn- job-wire [job]
   (cond-> {:id (:id job)
@@ -514,65 +549,87 @@
            :error (:error job)}
     (:result job) (assoc :result (simulation-export/wire-result (:result job)))))
 
-(defn- handler [current-model last-solution simulation-job simulation-executor]
+(defn- handler [workbench simulation-job simulation-executor]
   (reify HttpHandler
     (handle [_ exchange]
       (let [path (.getPath (.getRequestURI exchange))
-            method (.getRequestMethod exchange)]
+            method (.getRequestMethod exchange)
+            {:keys [model revision] :as snapshot} @workbench
+            expected (.getFirst (.getRequestHeaders exchange) "X-Plimsoll-Revision")]
         (try
           (cond
+            (and expected (not= expected revision))
+            (respond! exchange 409 "application/json; charset=utf-8"
+                      (encode-json {:error "The model changed. Reload the page and try again."}))
+
             (and (= method "GET") (= path "/api/model"))
-            (respond! exchange 200 "application/json; charset=utf-8"
-                      (encode-json (graph-data @current-model @last-solution)))
+            (respond! exchange 200 "application/json; charset=utf-8" (model-view snapshot))
+
+            (and (= method "GET") (= path "/api/starter.edn"))
+            (download! exchange "plimsoll-starter.edn" (slurp (io/resource "public/starter.edn") :encoding "UTF-8"))
+
+            (and (#{"GET" "POST"} method) (= path "/api/model.edn"))
+            (download-model! exchange model (when (= method "POST") (request-edn exchange)))
+
+            (and (= method "PUT") (= path "/api/model"))
+            (let [replacement {:model (uploaded-model exchange) :revision (str (random-uuid))}
+                  body (model-view replacement)]
+              (locking workbench
+                (require-current! workbench snapshot)
+                (when (active-job? @simulation-job)
+                  (throw (ex-info "Finish or cancel the simulation before uploading a model." {:status 409})))
+                (reset! simulation-job nil)
+                (reset! workbench replacement))
+              (respond! exchange 200 "application/json; charset=utf-8" body))
 
             (and (= method "POST") (= path "/api/solve"))
             (let [parameters (request-edn exchange)
-                  model (if parameters
-                          (apply-parameters @current-model parameters)
-                          @current-model)
-                  solution (pdq/solve model)]
-              (reset! current-model model)
-              (reset! last-solution solution)
-              (respond! exchange 200 "application/json; charset=utf-8"
-                        (encode-json (graph-data model solution))))
+                  model (if parameters (apply-parameters model parameters) model)
+                  solved {:model model :solution (pdq/solve model) :revision (str (random-uuid))}
+                  body (model-view solved)]
+              (locking workbench
+                (require-current! workbench snapshot)
+                (reset! workbench solved))
+              (respond! exchange 200 "application/json; charset=utf-8" body))
 
             (and (= method "POST") (= path "/api/simulations"))
-            (if (active-job? @simulation-job)
-              (respond! exchange 409 "application/json; charset=utf-8"
-                        (encode-json {:error "A simulation is already running"}))
-              (let [input (or (request-edn exchange) {})
-                    options (simulation-options input)
-                    id (str (UUID/randomUUID))
-                    cancelled (atom false)
-                    previous-result (:result @simulation-job)
-                    initial {:id id :status :running :progress 0.0 :cancelled cancelled
-                             :previous-result previous-result}]
-                (reset! simulation-job initial)
-                (.submit simulation-executor
-                         ^Runnable
-                         (fn []
-                           (try
-                             (let [result
-                                   (simulation/simulate
-                                    @current-model
-                                    (assoc options
-                                           :cancelled? #(boolean @cancelled)
-                                           :progress #(swap! simulation-job assoc
-                                                             :progress (:fraction %))))]
-                               (swap! simulation-job assoc :status :complete
-                                      :progress 1.0 :result result))
-                             (catch clojure.lang.ExceptionInfo error
-                               (swap! simulation-job assoc
-                                      :status (if (= :cancelled (:code (ex-data error)))
-                                                :cancelled :failed)
-                                      :result (:previous-result @simulation-job)
-                                      :error (.getMessage error)))
-                             (catch Exception error
-                               (swap! simulation-job assoc :status :failed
-                                      :result (:previous-result @simulation-job)
-                                      :error (.getMessage error))))))
-                (respond! exchange 202 "application/json; charset=utf-8"
-                          (encode-json (job-wire @simulation-job)))))
+            (let [input (or (request-edn exchange) {})
+                  options (simulation-options input)
+                  id (str (UUID/randomUUID))
+                  cancelled (atom false)
+                  previous-result (:result @simulation-job)
+                  initial {:id id :status :running :progress 0.0 :cancelled cancelled
+                           :previous-result previous-result}]
+              (locking workbench
+                (require-current! workbench snapshot)
+                (when (active-job? @simulation-job)
+                  (throw (ex-info "A simulation is already running" {:status 409})))
+                (reset! simulation-job initial))
+              (.submit simulation-executor
+                       ^Runnable
+                       (fn []
+                         (try
+                           (let [result
+                                 (simulation/simulate
+                                  model
+                                  (assoc options
+                                         :cancelled? #(boolean @cancelled)
+                                         :progress #(swap! simulation-job assoc
+                                                           :progress (:fraction %))))]
+                             (swap! simulation-job assoc :status :complete
+                                    :progress 1.0 :result result))
+                           (catch clojure.lang.ExceptionInfo error
+                             (swap! simulation-job assoc
+                                    :status (if (= :cancelled (:code (ex-data error)))
+                                              :cancelled :failed)
+                                    :result (:previous-result @simulation-job)
+                                    :error (.getMessage error)))
+                           (catch Exception error
+                             (swap! simulation-job assoc :status :failed
+                                    :result (:previous-result @simulation-job)
+                                    :error (.getMessage error))))))
+              (respond! exchange 202 "application/json; charset=utf-8"
+                        (encode-json (job-wire @simulation-job))))
 
             (and (= method "GET") (str/starts-with? path "/api/simulations/"))
             (let [id (subs path (count "/api/simulations/"))
@@ -600,8 +657,9 @@
             (respond! exchange 404 "application/json; charset=utf-8"
                       (encode-json {:error "Not found"})))
           (catch clojure.lang.ExceptionInfo error
-            (respond! exchange 400 "application/json; charset=utf-8"
-                      (encode-json {:error (.getMessage error)})))
+            (respond! exchange (:status (ex-data error) 400) "application/json; charset=utf-8"
+                      (encode-json (cond-> {:error (.getMessage error)}
+                                     (:errors (ex-data error)) (assoc :errors (:errors (ex-data error)))))))
           (catch Exception error
             (respond! exchange 500 "application/json; charset=utf-8"
                       (encode-json {:error (.getMessage error)}))))))))
@@ -611,12 +669,11 @@
   ([model] (start! model {}))
   ([model {:keys [host port] :or {host "127.0.0.1" port 8080}}]
    (let [server (HttpServer/create (InetSocketAddress. host (int port)) 0)
-         current-model (atom model)
-         solution (atom nil)
+         workbench (atom {:model model :revision (str (random-uuid))})
          simulation-job (atom nil)
          executor (Executors/newCachedThreadPool)
          simulation-executor (Executors/newSingleThreadExecutor)]
-     (.createContext server "/" (handler current-model solution simulation-job simulation-executor))
+     (.createContext server "/" (handler workbench simulation-job simulation-executor))
      (.setExecutor server executor)
      (.start server)
      (let [actual-port (.getPort (.getAddress server))]

@@ -14,12 +14,26 @@
         <div class="brand"><img src="/plimsoll.svg" alt="">Plimsoll</div>
         <h1 id="model-title">Loading model…</h1>
         <div class="actions">
+          <details id="model-files">
+            <summary>Model files</summary>
+            <div class="file-actions">
+              <button type="button" id="upload-model" disabled>Upload model…</button>
+              <button type="button" id="download-model" disabled>Download model</button>
+              <a href="/api/starter.edn" download="plimsoll-starter.edn">Download starter model</a>
+              <p class="muted" id="upload-hint" hidden>Finish or cancel the simulation to upload a model.</p>
+            </div>
+          </details>
+          <input type="file" id="model-file" accept=".edn,application/edn" hidden>
           <button id="edit-parameters" type="button" disabled>Edit parameters</button>
           <button id="solve-button" class="primary" type="button" disabled>Run solve</button>
         </div>
       </div>
     </header>
     <main>
+      <div id="file-message" role="status" hidden>
+        <span></span>
+        <button type="button">Dismiss</button>
+      </div>
       <section>
         <div class="section-heading">
           <h2>Service flow</h2>

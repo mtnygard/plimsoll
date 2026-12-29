@@ -28,13 +28,27 @@ Install a Java runtime, then download `plimsoll-standalone.jar` from the
 [latest GitHub release](https://github.com/mtnygard/plimsoll/releases/latest).
 The JAR is self-contained, so you do not need Clojure or a source checkout.
 
-Start the browser GUI with your model:
+Start with the built-in checkout model or supply an EDN file.
 
 ```sh
+java -jar plimsoll-standalone.jar
+# Or start with your own model
 java -jar plimsoll-standalone.jar --model /path/to/model.edn
 ```
 
-Open <http://127.0.0.1:8080> and select **Run solve**. The graph shows service
+Open <http://127.0.0.1:8080>. The **Model files** menu lets you change models
+without restarting Plimsoll.
+
+- **Download starter model** gives you a [commented EDN example](resources/public/starter.edn)
+  that you can solve as written or adapt in a text editor.
+- **Upload model** validates a local EDN file before replacing the model and
+  clearing previous results. The change applies to this running server.
+  Plimsoll leaves the original files on disk untouched.
+- **Download model** saves the current model, including valid parameter edits
+  and simulation settings, even before you solve. The exported EDN includes
+  defaults and omits results, original comments, and formatting.
+
+Select **Run solve**. The graph shows service
 resources and workload paths; the results show utilization, queue length, and
 residence time. Drag to pan, use the mouse wheel or toolbar buttons to zoom,
 and choose **Fit** for a whole-network overview. The **Flow** selector switches
