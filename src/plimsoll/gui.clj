@@ -457,11 +457,15 @@
 
 (def ^:private content-types
   {"/" "text/html; charset=utf-8"
+   "/base.css" "text/css; charset=utf-8"
+   "/plimsoll.svg" "image/svg+xml"
    "/app.js" "text/javascript; charset=utf-8"
    "/styles.css" "text/css; charset=utf-8"})
 
 (def ^:private assets
   {"/" "public/index.html"
+   "/base.css" "public/base.css"
+   "/plimsoll.svg" "public/plimsoll.svg"
    "/app.js" "public/app.js"
    "/styles.css" "public/styles.css"})
 
@@ -637,6 +641,7 @@
 
 (defn- study-asset [path token]
   (let [resource (case path
+                   ("/base.css" "/plimsoll.svg") (get assets path)
                    "/" "public/study.html"
                    "/study.js" "public/study.js"
                    "/study.css" "public/study.css"
@@ -653,7 +658,7 @@
         (if-let [asset (and (= method "GET") (study-asset path token))]
           (respond! exchange 200
                     (case path
-                      "/" "text/html; charset=utf-8"
+                      ("/" "/base.css" "/plimsoll.svg") (get content-types path)
                       "/study.js" "text/javascript; charset=utf-8"
                       "/study.css" "text/css; charset=utf-8")
                     asset)

@@ -3,141 +3,134 @@
   <head>
     <meta charset="utf-8">
     <meta name="viewport" content="width=device-width, initial-scale=1">
-    <meta name="description" content="Find the safe operating envelope of software systems.">
-    <title>Plimsoll · Network Workbench</title>
-    <link rel="icon" href="data:image/svg+xml,<svg xmlns=%22http://www.w3.org/2000/svg%22 viewBox=%220 0 32 32%22><rect width=%2232%22 height=%2232%22 rx=%229%22 fill=%22%23166a52%22/><text x=%229%22 y=%2224%22 fill=%22white%22 font-size=%2223%22>q</text></svg>">
+    <title>Plimsoll · Network workbench</title>
+    <link rel="icon" href="/plimsoll.svg">
+    <link rel="stylesheet" href="/base.css">
     <link rel="stylesheet" href="/styles.css">
   </head>
   <body>
-    <header class="topbar">
-      <a class="brand" href="/" aria-label="Plimsoll home">
-        <span class="brand-mark">q</span>
-        <span>Plimsoll</span>
-      </a>
-      <span class="phase-pill">Phase 2 · Tune</span>
+    <header>
+      <div class="topbar">
+        <div class="brand"><img src="/plimsoll.svg" alt="">Plimsoll</div>
+        <h1 id="model-title">Loading model…</h1>
+        <div class="actions">
+          <button id="edit-parameters" type="button" disabled>Edit parameters</button>
+          <button id="solve-button" class="primary" type="button" disabled>Run solve</button>
+        </div>
+      </div>
     </header>
-
     <main>
-      <section class="hero">
-        <div>
-          <p class="eyebrow">Find the safe operating envelope of software systems.</p>
-          <h1 id="model-title">Loading model…</h1>
-          <p class="lede">See the shape of the system, run the analytic solver, and spot pressure at every service station.</p>
-        </div>
-        <div class="hero-actions">
-          <button id="edit-parameters" class="secondary-button" type="button">Edit parameters</button>
-          <button id="solve-button" class="solve-button" type="button">
-            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m9 7 8 5-8 5V7Z"/></svg>
-            <span>Run solve</span>
-          </button>
-        </div>
-      </section>
-
-      <section class="status-strip" aria-live="polite">
-        <div class="status-primary">
-          <span id="status-dot" class="status-dot idle"></span>
-          <div><span class="status-label">Solver status</span><strong id="solver-status">Ready to run</strong></div>
-        </div>
-        <div><span class="status-label">Method</span><strong id="method">—</strong></div>
-        <div><span class="status-label">Stations</span><strong id="station-count">—</strong></div>
-        <div><span class="status-label">Workloads</span><strong id="class-count">—</strong></div>
-      </section>
-
-      <section class="canvas-section">
+      <section>
         <div class="section-heading">
-          <div><p class="eyebrow">Topology</p><h2>Service flow</h2></div>
-          <div class="graph-heading-tools">
-            <div id="legend" class="legend" aria-label="Workload legend"></div>
-            <div class="graph-toolbar" aria-label="Graph view controls">
-              <span class="node-edit-hint">Click a node to edit</span>
-              <label class="orientation-control">Flow
-                <select id="orientation" aria-label="Graph flow direction">
-                  <option value="horizontal">Left to right</option>
-                  <option value="vertical">Top to bottom</option>
-                </select>
-              </label>
-              <button id="zoom-out" type="button">Zoom out</button>
-              <span id="zoom-level" class="zoom-level" aria-live="polite">100%</span>
-              <button id="zoom-in" type="button">Zoom in</button>
-              <button id="fit-graph" class="fit-button" type="button">Fit</button>
-            </div>
+          <h2>Service flow</h2>
+          <span id="network-size" class="muted"></span>
+          <div class="graph-toolbar" role="group" aria-label="Graph view controls">
+            <label>Flow
+              <select id="orientation" aria-label="Graph flow direction">
+                <option value="horizontal">Left to right</option>
+                <option value="vertical">Top to bottom</option>
+              </select>
+            </label>
+            <button id="zoom-out" type="button" aria-label="Zoom out" title="Zoom out (−)">−</button>
+            <span id="zoom-level" aria-live="polite">100%</span>
+            <button id="zoom-in" type="button" aria-label="Zoom in" title="Zoom in (+)">+</button>
+            <button id="fit-graph" type="button" title="Fit network (0)">Fit</button>
           </div>
         </div>
-        <div id="graph" class="graph" tabindex="0" aria-label="Queueing network graph. Drag to pan, use the mouse wheel to zoom, and press zero to fit.">
-          <div id="stale-banner" class="stale-banner" hidden>Parameters changed · results are from the previous solve</div>
+        <div class="solver-line" aria-live="polite">
+          <strong id="solver-status"></strong>
+          <span id="method"></span>
+          <span id="peak"></span>
+        </div>
+        <div id="graph" class="graph" tabindex="0" aria-label="Network. Drag to pan, scroll to zoom, press zero to fit.">
           <div id="scene" class="graph-scene">
             <svg id="edges" class="edges" aria-hidden="true"></svg>
             <div id="nodes" class="nodes"></div>
           </div>
         </div>
-      </section>
-
-      <section class="class-section">
-        <div class="section-heading"><div><p class="eyebrow">Workloads</p><h2>End-to-end results</h2></div></div>
-        <div id="class-cards" class="class-cards"></div>
-      </section>
-
-      <section id="simulation-section" class="simulation-section">
-        <div class="section-heading simulation-heading">
-          <div><p class="eyebrow">Simulation</p><h2>Pressure over time</h2></div>
-          <div class="simulation-actions">
-            <label>Duration<input id="sim-duration" type="number" min="0.000001" step="any" value="60"></label>
-            <label>Bucket<input id="sim-period" type="number" min="0.000001" step="any" value="1"></label>
-            <label>Warm-up<input id="sim-warmup" type="number" min="0" step="any" value="0"></label>
-            <label class="seed-field">Seed<input id="sim-seed" type="text" pattern="[0-9a-fA-F]{32}" placeholder="Generate automatically"></label>
-            <label class="timeline-field">Start time<input id="sim-start-time" type="text" placeholder="2026-07-20T13:00:00Z"></label>
-            <label class="zone-field">Time zone<input id="sim-time-zone" type="text" placeholder="America/Chicago"></label>
-            <label>Time unit<select id="sim-time-unit"><option value="milliseconds">Milliseconds</option><option value="seconds" selected>Seconds</option><option value="minutes">Minutes</option><option value="hours">Hours</option></select></label>
-            <button id="run-simulation" class="solve-button compact" type="button">Run simulation</button>
-            <button id="cancel-simulation" class="secondary-button compact" type="button" disabled>Cancel</button>
-          </div>
-        </div>
-        <div class="simulation-status" aria-live="polite">
-          <div><span id="simulation-dot" class="status-dot idle"></span><strong id="simulation-status">Ready to run</strong></div>
-          <progress id="simulation-progress" max="1" value="0"></progress>
-          <span id="simulation-seed-label">No run yet</span>
-          <button id="replay-simulation" class="secondary-button compact" type="button" disabled>Replay seed</button>
-          <button id="reset-time-range" class="secondary-button compact" type="button" disabled>Reset time range</button>
-        </div>
         <div id="simulation-playback" class="simulation-playback" hidden>
-          <button id="simulation-play" class="secondary-button compact" type="button" aria-label="Play simulation">Play</button>
-          <button id="simulation-step-back" class="secondary-button compact" type="button" aria-label="Previous simulation bucket">−1 bucket</button>
+          <button id="toggle-frame" type="button">Show model</button>
+          <button id="simulation-play" type="button" aria-label="Play simulation">Play</button>
+          <button id="simulation-step-back" type="button" aria-label="Previous simulation interval">−1 interval</button>
           <input id="simulation-scrubber" type="range" min="0" max="60" value="0" step="1" aria-label="Simulation playback time">
-          <button id="simulation-step-forward" class="secondary-button compact" type="button" aria-label="Next simulation bucket">+1 bucket</button>
+          <button id="simulation-step-forward" type="button" aria-label="Next simulation interval">+1 interval</button>
           <label>Playback<select id="simulation-playback-rate"><option value="1">1×</option><option value="10" selected>10×</option><option value="60">60×</option><option value="300">300×</option><option value="fit">Fit in 30 sec</option></select></label>
           <output id="simulation-playback-time">t+0 seconds</output>
         </div>
-        <p class="simulation-hint">The scrubber shows interval-average bucket values. Hover for synchronized values, drag a chart to zoom, Shift-drag to pan, and Alt-click a legend item to isolate it.</p>
+        <div class="graph-caption">
+          <div id="legend" class="legend" aria-label="Workload legend"></div>
+          <span>Select a workload or station to edit. Drag to pan.</span>
+        </div>
+      </section>
+
+      <section id="results" hidden>
+        <div class="section-heading">
+          <h2 id="results-title">Workload results</h2>
+          <strong id="stale-banner" class="warning" hidden>Previous solve</strong>
+        </div>
+        <div class="table-scroll">
+          <table>
+            <thead><tr><th>Workload</th><th>Throughput</th><th>Response time</th><th>Queue length</th><th>Response SLA</th></tr></thead>
+            <tbody id="class-results"></tbody>
+          </table>
+        </div>
+      </section>
+
+      <section id="simulation-section">
+        <div class="section-heading">
+          <h2>Simulation</h2>
+          <span id="simulation-note" class="warning" hidden>Run the updated solve to use your edits in simulations.</span>
+        </div>
+        <div class="simulation-actions">
+          <label>Duration<input id="sim-duration" type="number" min="0.000001" step="any" value="60"></label>
+          <label>Sample interval<input id="sim-period" type="number" min="0.000001" step="any" value="1"></label>
+          <label>Warm-up<input id="sim-warmup" type="number" min="0" step="any" value="0"></label>
+          <label>Time unit<select id="sim-time-unit"><option value="milliseconds">Milliseconds</option><option value="seconds" selected>Seconds</option><option value="minutes">Minutes</option><option value="hours">Hours</option></select></label>
+          <button id="run-simulation" type="button" disabled>Run simulation</button>
+          <button id="cancel-simulation" type="button" hidden>Cancel</button>
+        </div>
+        <details id="simulation-options">
+          <summary>Seed and clock settings</summary>
+          <div class="simulation-actions">
+            <label>Seed<input id="sim-seed" type="text" pattern="[0-9a-fA-F]{32}" placeholder="Generate automatically"></label>
+            <label>Start time<input id="sim-start-time" type="text" placeholder="2026-07-20T13:00:00Z"></label>
+            <label>Time zone<input id="sim-time-zone" type="text" placeholder="America/Chicago"></label>
+          </div>
+        </details>
+        <div class="simulation-status" aria-live="polite">
+          <strong id="simulation-status"></strong>
+          <progress id="simulation-progress" max="1" value="0" aria-label="Simulation progress" hidden></progress>
+          <span id="simulation-stale" class="warning" hidden>Charts show an earlier model.</span>
+          <span id="simulation-seed-label" hidden></span>
+          <button id="replay-simulation" type="button" hidden>Replay seed</button>
+          <button id="reset-time-range" type="button" hidden>Reset time range</button>
+        </div>
+        <p class="simulation-hint muted" hidden>Each point averages one interval. Drag to zoom, Shift-drag to pan, or Alt-click a series to isolate it.</p>
         <div id="simulation-dashboard" class="simulation-dashboard" hidden>
-          <article class="simulation-panel"><h3>Class throughput</h3><canvas data-scope="classes" data-metric="throughput"></canvas><div class="chart-legend"></div></article>
-          <article class="simulation-panel"><h3>Class response time</h3><canvas data-scope="classes" data-metric="responseTime"></canvas><div class="chart-legend"></div></article>
-          <article class="simulation-panel"><h3>Class queue length</h3><canvas data-scope="classes" data-metric="queueLength"></canvas><div class="chart-legend"></div></article>
-          <article class="simulation-panel"><h3>Resource utilization / server</h3><canvas data-scope="nodes" data-metric="utilizationPerServer"></canvas><div class="chart-legend"></div></article>
+          <article class="simulation-panel"><h3>Workload throughput</h3><canvas data-scope="classes" data-metric="throughput"></canvas><div class="chart-legend"></div></article>
+          <article class="simulation-panel"><h3>Workload response time</h3><canvas data-scope="classes" data-metric="responseTime"></canvas><div class="chart-legend"></div></article>
+          <article class="simulation-panel"><h3>Workload queue length</h3><canvas data-scope="classes" data-metric="queueLength"></canvas><div class="chart-legend"></div></article>
+          <article class="simulation-panel"><h3>Utilization per server</h3><canvas data-scope="nodes" data-metric="utilizationPerServer"></canvas><div class="chart-legend"></div></article>
           <article class="simulation-panel"><h3>Resource queue length</h3><canvas data-scope="nodes" data-metric="queueLength"></canvas><div class="chart-legend"></div></article>
           <article class="simulation-panel"><h3>Resource residence time</h3><canvas data-scope="nodes" data-metric="residenceTime"></canvas><div class="chart-legend"></div></article>
           <div id="simulation-tooltip" class="simulation-tooltip" hidden></div>
         </div>
       </section>
     </main>
-    <div id="parameter-backdrop" class="parameter-backdrop" hidden></div>
-    <aside id="parameter-panel" class="parameter-panel" aria-labelledby="parameter-title" aria-hidden="true">
+    <dialog id="parameter-panel" aria-labelledby="parameter-title">
       <div class="parameter-panel-header">
-        <div><p class="eyebrow">Model parameters</p><h2 id="parameter-title">Tune the network</h2></div>
-        <button id="close-parameters" class="panel-close" type="button">Close</button>
+        <h2 id="parameter-title">Model parameters</h2>
+        <button id="close-parameters" type="button">Close</button>
       </div>
-      <p class="parameter-intro">Change numeric inputs without altering the network’s nodes, workload types, or topology.</p>
       <form id="parameter-form">
         <div id="parameter-fields"></div>
       </form>
       <div class="parameter-panel-footer">
-        <span id="parameter-state" class="parameter-state">Matches last solve</span>
-        <div>
-          <button id="reset-parameters" class="secondary-button compact" type="button" disabled>Reset</button>
-          <button id="solve-parameters" class="solve-button compact" type="button">Run solve</button>
-        </div>
+        <span id="parameter-state" role="status"></span>
+        <button id="reset-parameters" type="button" disabled>Reset</button>
+        <button id="solve-parameters" class="primary" type="button">Run solve</button>
       </div>
-    </aside>
-    <footer><span>Analytic and simulated queueing models, made visible.</span><span>Plimsoll</span></footer>
+    </dialog>
     <script src="/app.js"></script>
   </body>
 </html>

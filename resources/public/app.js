@@ -3,13 +3,13 @@ const state = {
   ranks: [],
   classColors: new Map(),
   layoutFrame: null,
-  orientation: 'horizontal',
+  orientation: matchMedia('(max-width: 700px)').matches ? 'vertical' : 'horizontal',
   positions: new Map(),
   sceneWidth: 1,
   sceneHeight: 1,
   viewport: { x: 0, y: 0, scale: 1 },
-  autoFit: false,
-  viewportInitialized: false,
+  autoFit: true,
+  overview: false,
   pan: null,
   parameters: null,
   solvedParameters: null,
@@ -17,11 +17,14 @@ const state = {
   editingNodeId: null,
   lastData: null,
   simulation: { jobId: null, result: null, range: null, hoverTime: null,
+    frame: null, running: false, initialized: false, model: null, pendingModel: null,
     playhead: 0, playing: false, playbackFrame: null, lastPlaybackAt: null,
     hidden: new Map(), drag: null, pollTimer: null }
 };
 const $ = (selector) => document.querySelector(selector);
-const palette = ['#166a52', '#b77a29', '#526d89', '#8b5b91', '#b84d42'];
+const palette = ['#147660', '#3165aa', '#b26714', '#8b5b91', '#b84d42', '#087d91', '#a42b64'];
+const unitSymbols = {milliseconds: 'ms', seconds: 's', minutes: 'min', hours: 'h'};
+function modelUnit() { return unitSymbols[state.lastData.simulation.timeUnit] || 's'; }
 
 const iconPaths = {
   cpu: '<rect x="3" y="3" width="18" height="18" rx="3"/><rect x="8" y="8" width="8" height="8" rx="1"/><path d="M9 1v2m6-2v2M9 21v2m6-2v2M1 9h2m-2 6h2m18-6h2m-2 6h2"/>',
@@ -45,18 +48,28 @@ function metric(value, digits = 3) {
   return value.toFixed(digits).replace(/\.0+$|(?<=\.[0-9]*?)0+$/g, '');
 }
 
-function utilization(value, servers) {
+function utilization(value) {
   if (value === null || value === undefined) return '—';
-  return `${metric((value / Math.max(servers, 1)) * 100, 1)}%`;
+  return `${metric(value * 100, 1)}%`;
 }
 
 function duration(value) {
   if (value === null || value === undefined) return '—';
+  if (modelUnit() !== 's') return `${metric(value)} ${modelUnit()}`;
   if (value < 1) return `${metric(value * 1000)} ms`;
   return `${metric(value)} s`;
 }
 
-function title(value) { return value.replaceAll('-', ' ').replaceAll('_', ' '); }
+function title(value) {
+  return value.replaceAll('-', ' ').replaceAll('_', ' ')
+    .replace(/\b(api|cpu|db|sla|http|mva|msc)\b/gi, match => match.toUpperCase());
+}
+
+function escapeHtml(value) {
+  return String(value).replaceAll('&', '&amp;').replaceAll('<', '&lt;').replaceAll('"', '&quot;');
+}
+
+function htmlTitle(value) { return escapeHtml(title(value)); }
 
 function deepClone(value) { return JSON.parse(JSON.stringify(value)); }
 
@@ -74,77 +87,107 @@ function numberField(label, value, attributes) {
   return `<label class="parameter-field"><span>${label}</span><input type="number" value="${inputValue(value)}" ${attributes}></label>`;
 }
 
-function inlineNumberField(label, value, attributes) {
-  return `<label class="inline-field"><span>${label}</span><input type="number" value="${inputValue(value)}" ${attributes}></label>`;
-}
-
 function renderParameterEditor() {
   if (!state.parameters) return;
-  const resources = state.parameters.resources.map(resource => `<section class="parameter-group">
-    <h3>${title(resource.id)}</h3><p class="parameter-group-kind">Service station</p>
-    <div class="parameter-grid">${numberField('Servers', resource.servers, `min="1" step="1" required data-scope="resource" data-id="${resource.id}" data-field="servers"`)}</div>
-  </section>`).join('');
+  const resources = state.parameters.resources.map(resource => `<div class="capacity-row">
+    ${numberField(htmlTitle(resource.id), resource.servers, `min="1" step="1" required data-scope="resource" data-id="${escapeHtml(resource.id)}" data-field="servers"`)}
+  </div>`).join('');
   const classes = state.parameters.classes.map(workload => {
-    const workloadFields = workload.type === 'open'
-      ? numberField('Arrival rate / sec', workload.arrivalRate, `min="0" step="any" required data-scope="class" data-id="${workload.id}" data-field="arrivalRate"`)
-      : numberField('Customers', workload.customers, `min="0" step="1" required data-scope="class" data-id="${workload.id}" data-field="customers"`) +
-        numberField('Think time (sec)', workload.thinkTime, `min="0" step="any" required data-scope="class" data-id="${workload.id}" data-field="thinkTime"`);
     const demands = workload.demands.map(demand => `<div class="demand-row">
-      <span class="demand-name" title="${title(demand.resourceId)}">${title(demand.resourceId)}</span>
-      ${numberField('Visits', demand.visits, `min="0" step="any" required data-scope="demand" data-class-id="${workload.id}" data-resource-id="${demand.resourceId}" data-field="visits"`)}
-      ${numberField('Service (sec)', demand.serviceTime, `min="0" step="any" required data-scope="demand" data-class-id="${workload.id}" data-resource-id="${demand.resourceId}" data-field="serviceTime"`)}
+      <span class="demand-name" title="${htmlTitle(demand.resourceId)}">${htmlTitle(demand.resourceId)}</span>
+      ${numberField('Visits', demand.visits, `min="0" step="any" required data-scope="demand" data-class-id="${escapeHtml(workload.id)}" data-resource-id="${escapeHtml(demand.resourceId)}" data-field="visits"`)}
+      ${numberField(`Service time (${modelUnit()})`, demand.serviceTime, `min="0" step="any" required data-scope="demand" data-class-id="${escapeHtml(workload.id)}" data-resource-id="${escapeHtml(demand.resourceId)}" data-field="serviceTime"`)}
     </div>`).join('');
     return `<section class="parameter-group">
-      <h3>${title(workload.id)}</h3><p class="parameter-group-kind">${workload.type} workload</p>
-      <div class="parameter-grid">${workloadFields}${numberField('Response SLA (sec)', workload.responseTimeSla, `min="0.000001" step="any" placeholder="Optional" data-scope="class" data-id="${workload.id}" data-field="responseTimeSla"`)}</div>
-      <div class="demand-list"><div class="demand-list-title">Service demand</div>${demands}</div>
+      <h3>${htmlTitle(workload.id)} <span class="muted">${workload.type} workload</span></h3>
+      <div class="parameter-grid">${workloadFields(workload)}</div>
+      ${demands}
     </section>`;
   }).join('');
-  $('#parameter-fields').innerHTML = `<p class="parameter-group-kind">Station capacity</p>${resources}<p class="parameter-group-kind">Workloads and demand</p>${classes}`;
+  $('#parameter-fields').innerHTML = `<h3>Servers per station</h3>${resources}${classes}`;
+}
+
+function serverCount(node, count) {
+  if (node.kind === 'delay') return 'Delay';
+  const name = node.kind === 'task' ? 'handler' : 'server';
+  return `${count ?? '—'} ${name}${count === 1 ? '' : 's'}`;
+}
+
+function fact(label, value) {
+  return `<div class="fact"><span>${label}</span><strong>${value}</strong></div>`;
+}
+
+function stationFacts(node, values, simulated = false) {
+  if (!values) {
+    const demands = state.parameters.classes.flatMap(workload => {
+      const d = workload.demands.find(item => item.resourceId === node.id);
+      return d ? [fact(state.parameters.classes.length === 1 ? 'Service demand' : htmlTitle(workload.id),
+        d.visits == null || d.serviceTime == null ? '—' : duration(d.visits * d.serviceTime))] : [];
+    });
+    return demands.join('');
+  }
+  const unavailable = !simulated && node.saturated ? '∞' : '—';
+  const perServer = values.utilizationPerServer;
+  const level = perServer >= 1 ? 'error' : perServer >= .8 ? 'warning' : '';
+  const label = node.kind === 'task' ? 'Utilization / handler' : 'Utilization / server';
+  const meter = node.kind === 'delay' || perServer == null ? '' :
+    `<div class="load ${level}">${fact(label, utilization(perServer))}
+      <div class="track"><div style="width:${Math.min(100, perServer * 100)}%"></div></div></div>`;
+  return meter + fact(node.kind === 'task' ? 'Busy handlers' : 'Busy servers', metric(values.utilization)) +
+    fact(simulated ? 'Population' : 'Queue length', values.queueLength == null ? unavailable : metric(values.queueLength)) +
+    fact('Residence time', values.residenceTime == null ? unavailable : (simulated ? simulationDuration : duration)(values.residenceTime));
 }
 
 function renderNode(node) {
-  const unavailable = node.saturated ? '∞' : '—';
-  const values = node.metrics || {};
-  const metrics = `
-    <div class="metrics">
-      <div class="metric"><span>Utilization</span><strong>${utilization(values.utilization, node.servers)}</strong></div>
-      <div class="metric"><span>Queue length</span><strong>${values.queueLength == null ? unavailable : metric(values.queueLength)}</strong></div>
-      <div class="metric"><span>Residence</span><strong>${values.residenceTime == null ? unavailable : duration(values.residenceTime)}</strong></div>
-      <div class="metric"><span>Per server</span><strong>${utilization(values.utilizationPerServer, 1)}</strong></div>
-    </div>`;
-  return `<article class="node ${node.saturated ? 'saturated' : ''}" data-node-id="${node.id}" tabindex="0" title="Click to edit parameters">
-    <div class="node-top"><div class="node-identity">${icon(node.serviceType)}<div><h3>${title(node.label)}</h3><div class="node-type">${node.serviceType} · ${node.kind}</div></div></div><div class="node-badges"><span class="server-badge">${node.servers}×</span></div></div>
-    ${node.saturated ? '<div class="node-alert">Over capacity</div>' : ''}
-    ${metrics}</article>`;
+  const editable = node.kind !== 'task' ? 'tabindex="0" role="button" aria-expanded="false"' : '';
+  const kind = {queue: 'Queue', task: 'Task', msc: 'MSC', delay: ''}[node.kind];
+  return `<article class="node ${node.saturated ? 'saturated' : ''}" data-node-id="${escapeHtml(node.id)}" ${editable}>
+    <div class="node-top">${icon(node.serviceType)}<div><h3>${htmlTitle(node.label)}</h3>
+      <div class="node-type">${kind ? kind + ' · ' : ''}<span class="capacity">${serverCount(node, node.servers)}</span></div>
+    </div></div>
+    ${node.saturated ? '<strong class="node-alert">Saturated</strong>' : ''}
+    <div class="facts">${stationFacts(node, node.metrics)}</div></article>`;
+}
+
+function slaResult(sla, met, format = duration) {
+  if (sla == null) return '—';
+  if (met == null) return format(sla);
+  return `<span class="${met ? 'success' : 'error'}">${met ? 'Met' : 'Missed'} · ${format(sla)}</span>`;
+}
+
+function workloadFacts(workload, values) {
+  if (values) {
+    const load = workload.workloadType === 'open'
+      ? fact('Throughput', `${metric(values.throughput)} / ${unitSymbols[simulationTimeline().timeUnit]}`)
+      : fact('At resources', metric(values.queueLength));
+    return load +
+      fact('Response time', simulationDuration(values.responseTime)) +
+      (values.responseTimeSla == null ? '' : fact('SLA', slaResult(values.responseTimeSla, values.slaMet, simulationDuration)));
+  }
+  const input = state.parameters.classes.find(item => item.id === workload.classId);
+  const load = input.type === 'open'
+    ? fact('Arrival rate', `${metric(input.arrivalRate)} / ${modelUnit()}`)
+    : fact('Customers', input.customers ?? '—') + fact('Think time', duration(input.thinkTime));
+  return load + (state.lastData.model.method ? fact('Response time', duration(workload.responseTime)) : '') +
+    (input.responseTimeSla == null ? '' : fact('SLA', slaResult(input.responseTimeSla, state.dirty ? null : workload.slaMet)));
 }
 
 function renderWorkload(workload) {
-  const parameters = state.parameters?.classes.find(item => item.id === workload.classId);
-  const color = state.classColors.get(workload.classId) || palette[0];
-  const sla = parameters ? parameters.responseTimeSla : workload.responseTimeSla;
-  const slaClass = state.dirty ? 'pending' : workload.slaMet === true ? 'met' : workload.slaMet === false ? 'missed' : '';
-  const slaLabel = sla == null ? 'No SLA' : state.dirty ? 'Awaiting solve' : workload.slaMet === true ? 'SLA met' : workload.slaMet === false ? 'SLA missed' : 'Not solved';
-  const slaDetail = sla == null ? '' : state.dirty ? duration(sla) : `${duration(workload.responseTime)} / ${duration(sla)}`;
-  const workloadFacts = workload.workloadType === 'open'
-    ? `<div><span class="workload-primary-label">Arrival rate</span><strong class="workload-primary">${metric(parameters?.arrivalRate ?? workload.arrivalRate)} / sec</strong></div>
-       <div><span class="workload-secondary-label">Response</span><strong class="workload-secondary">${duration(workload.responseTime)}</strong></div>`
-    : `<div><span class="workload-primary-label">Population</span><strong class="workload-primary">${parameters?.customers ?? workload.customers} users</strong></div>
-       <div><span class="workload-secondary-label">Think time</span><strong class="workload-secondary">${duration(parameters?.thinkTime ?? workload.thinkTime)}</strong></div>`;
-  return `<article class="node workload-node workload-${workload.workloadType} sla-${slaClass}" data-node-id="${workload.id}" data-class-id="${workload.classId}" tabindex="0" title="Click to edit parameters" style="--workload-color:${color}">
-    <div class="node-top"><div class="node-identity">${icon(workload.workloadType)}<div><h3>${title(workload.label)}</h3><div class="node-type">${workload.workloadType === 'open' ? 'Inbound arrivals' : 'Circulating population'}</div></div></div><span class="source-badge">Source</span></div>
-    <div class="workload-facts">${workloadFacts}</div>
-    <div class="workload-sla"><strong>${slaLabel}</strong><span>${slaDetail}</span></div>
+  const color = state.classColors.get(workload.classId);
+  return `<article class="node workload-node" data-node-id="${escapeHtml(workload.id)}" tabindex="0" role="button" aria-expanded="false" style="--workload-color:${color}">
+    <div class="node-top">${icon(workload.workloadType)}<div><h3>${htmlTitle(workload.label)}</h3>
+      <div class="node-type">${workload.workloadType === 'open' ? 'Open' : 'Closed'} workload</div>
+    </div></div>
+    <div class="facts">${workloadFacts(workload)}</div>
   </article>`;
 }
 
-function workloadEditor(workload) {
-  const parameters = state.parameters.classes.find(item => item.id === workload.classId);
+function workloadFields(parameters) {
   const fields = parameters.type === 'open'
-    ? inlineNumberField('Arrival / sec', parameters.arrivalRate, `min="0" step="any" required data-scope="class" data-id="${parameters.id}" data-field="arrivalRate"`)
-    : inlineNumberField('Customers', parameters.customers, `min="0" step="1" required data-scope="class" data-id="${parameters.id}" data-field="customers"`) +
-      inlineNumberField('Think time (sec)', parameters.thinkTime, `min="0" step="any" required data-scope="class" data-id="${parameters.id}" data-field="thinkTime"`);
-  return `${fields}${inlineNumberField('Response SLA (sec)', parameters.responseTimeSla, `min="0.000001" step="any" placeholder="Optional" data-scope="class" data-id="${parameters.id}" data-field="responseTimeSla"`)}`;
+    ? numberField(`Arrival rate (/${modelUnit()})`, parameters.arrivalRate, `min="0" step="any" required data-scope="class" data-id="${escapeHtml(parameters.id)}" data-field="arrivalRate"`)
+    : numberField('Customers', parameters.customers, `min="0" step="1" required data-scope="class" data-id="${escapeHtml(parameters.id)}" data-field="customers"`) +
+      numberField(`Think time (${modelUnit()})`, parameters.thinkTime, `min="0" step="any" required data-scope="class" data-id="${escapeHtml(parameters.id)}" data-field="thinkTime"`);
+  return `${fields}${numberField(`Response SLA (${modelUnit()})`, parameters.responseTimeSla, `min="0.000001" step="any" placeholder="Optional" data-scope="class" data-id="${escapeHtml(parameters.id)}" data-field="responseTimeSla"`)}`;
 }
 
 function stationEditor(resourceId) {
@@ -154,22 +197,24 @@ function stationEditor(resourceId) {
     if (!demand) return [];
     const color = state.classColors.get(workload.id) || palette[0];
     return [`<div class="inline-demand-row">
-      <div class="inline-demand-name"><i style="background:${color}"></i>${title(workload.id)}</div>
-      ${inlineNumberField('Visits', demand.visits, `min="0" step="any" required data-scope="demand" data-class-id="${workload.id}" data-resource-id="${resourceId}" data-field="visits"`)}
-      ${inlineNumberField('Service (sec)', demand.serviceTime, `min="0" step="any" required data-scope="demand" data-class-id="${workload.id}" data-resource-id="${resourceId}" data-field="serviceTime"`)}
+      <div class="inline-demand-name"><i style="background:${color}"></i>${htmlTitle(workload.id)}</div>
+      ${numberField('Visits', demand.visits, `min="0" step="any" required data-scope="demand" data-class-id="${escapeHtml(workload.id)}" data-resource-id="${escapeHtml(resourceId)}" data-field="visits"`)}
+      ${numberField(`Service time (${modelUnit()})`, demand.serviceTime, `min="0" step="any" required data-scope="demand" data-class-id="${escapeHtml(workload.id)}" data-resource-id="${escapeHtml(resourceId)}" data-field="serviceTime"`)}
     </div>`];
   });
   const demandEditor = demands.length
     ? `<details class="inline-demands"><summary>Workload demands <span>${demands.length}</span></summary><div>${demands.join('')}</div></details>`
     : '<p class="inline-empty">No workload demands at this station.</p>';
-  return `${inlineNumberField('Servers', resource.servers, `min="1" step="1" required data-scope="resource" data-id="${resource.id}" data-field="servers"`)}${demandEditor}`;
+  return `${numberField('Servers', resource.servers, `min="1" step="1" required data-scope="resource" data-id="${escapeHtml(resource.id)}" data-field="servers"`)}${demandEditor}`;
 }
 
 function inlineEditorMarkup(nodeId) {
   const workload = state.lastData.workloads.find(item => item.id === nodeId);
-  const fields = workload ? workloadEditor(workload) : stationEditor(nodeId);
-  return `<div class="inline-node-editor" role="group" aria-label="Edit ${title(workload?.label || nodeId)} parameters">
-    <div class="inline-editor-heading"><strong>Parameters</strong><button type="button" class="inline-editor-close" aria-label="Finish editing">Done</button></div>
+  const fields = workload
+    ? workloadFields(state.parameters.classes.find(item => item.id === workload.classId))
+    : stationEditor(nodeId);
+  return `<div class="inline-node-editor" role="group" aria-label="Edit ${htmlTitle(workload?.label || nodeId)} parameters">
+    <div class="inline-editor-heading"><strong>${htmlTitle(workload?.label || nodeId)}</strong><button type="button" class="inline-editor-close" aria-label="Finish editing">Done</button></div>
     <div class="inline-editor-fields">${fields}</div>
     <p class="inline-editor-note">Changes apply on the next solve.</p>
   </div>`;
@@ -179,7 +224,7 @@ function closeInlineEditor({focus = false} = {}) {
   const nodeId = state.editingNodeId;
   if (!nodeId) return;
   const card = document.querySelector(`[data-node-id="${CSS.escape(nodeId)}"]`);
-  card?.querySelector('.inline-node-editor')?.remove();
+  $('.inline-node-editor')?.remove();
   card?.classList.remove('editing');
   card?.setAttribute('aria-expanded', 'false');
   state.editingNodeId = null;
@@ -189,13 +234,28 @@ function closeInlineEditor({focus = false} = {}) {
 function openInlineEditor(nodeId) {
   if (state.editingNodeId === nodeId) return;
   closeInlineEditor();
-  if ($('#parameter-panel').classList.contains('open')) closeParameterPanel(false);
   const card = document.querySelector(`[data-node-id="${CSS.escape(nodeId)}"]`);
-  if (!card) return;
+  if (!card?.matches('[role=button]')) return;
+  showModel();
   state.editingNodeId = nodeId;
   card.classList.add('editing');
   card.setAttribute('aria-expanded', 'true');
-  card.insertAdjacentHTML('beforeend', inlineEditorMarkup(nodeId));
+  graphElement.insertAdjacentHTML('beforeend', inlineEditorMarkup(nodeId));
+  const editor = $('.inline-node-editor');
+  positionEditor();
+  editor.querySelector('input').focus({preventScroll: true});
+}
+
+function positionEditor() {
+  const editor = $('.inline-node-editor');
+  const card = $('.node.editing');
+  if (!editor || !card) return;
+  const rect = card.getBoundingClientRect();
+  const graph = graphElement.getBoundingClientRect();
+  const left = Math.min(rect.left - graph.left, graphElement.clientWidth - editor.offsetWidth - 8);
+  const top = Math.min(rect.top - graph.top, graphElement.clientHeight - editor.offsetHeight - 8);
+  editor.style.left = `${Math.max(8, left)}px`;
+  editor.style.top = `${Math.max(8, top)}px`;
 }
 
 function toggleInlineEditor(nodeId) {
@@ -204,18 +264,14 @@ function toggleInlineEditor(nodeId) {
 }
 
 function renderClasses(classes) {
-  $('#class-cards').innerHTML = classes.map(item => {
-    const parameterClass = state.parameters?.classes.find(workload => workload.id === item.id);
-    const sla = parameterClass ? parameterClass.responseTimeSla : item.responseTimeSla;
-    const slaClass = state.dirty ? '' : item.slaMet === true ? 'sla-met' : item.slaMet === false ? 'sla-missed' : '';
-    const slaLabel = sla == null ? 'No SLA set' : state.dirty ? 'SLA awaiting solve' : item.slaMet === true ? 'SLA met' : item.slaMet === false ? 'SLA missed' : 'SLA awaiting solve';
-    const slaDetail = sla == null ? 'Add one in parameters' : `${duration(item.responseTime)} / ${duration(sla)}`;
-    return `<article class="class-card ${slaClass}">
-    <div class="class-title"><h3>${title(item.id)}</h3><span class="class-type">${item.type}</span></div>
-    <div class="class-metrics"><div><span>Throughput</span><strong>${metric(item.throughput)}</strong></div><div><span>Response</span><strong>${duration(item.responseTime)}</strong></div><div><span>Queue</span><strong>${metric(item.queueLength)}</strong></div></div>
-    <div class="sla-result"><strong>${slaLabel}</strong><span>${slaDetail}</span></div>
-  </article>`;
-  }).join('');
+  $('#results').hidden = !state.lastData.model.method;
+  $('#class-results').innerHTML = classes.map(item => `<tr>
+    <th scope="row"><i class="legend-line" style="background:${state.classColors.get(item.id)}"></i>${htmlTitle(item.id)} <span class="muted">${item.type}</span></th>
+    <td data-label="Throughput">${metric(item.throughput)} / ${modelUnit()}</td>
+    <td data-label="Response time">${duration(item.responseTime)}</td>
+    <td data-label="Queue length">${metric(item.queueLength)}</td>
+    <td data-label="Response SLA">${slaResult(item.responseTimeSla, item.slaMet)}</td>
+  </tr>`).join('');
 }
 
 function buildRanks(nodes, edges) {
@@ -252,12 +308,14 @@ function layoutNodes() {
   const cards = [...document.querySelectorAll('.node')];
   state.ranks = buildRanks(state.graph.nodes, state.graph.edges);
   const rankCount = Math.max(state.ranks.length, 1);
-  const pad = 48;
+  const pad = state.graph.edges.some(edge => edge.closed) ? 48 : 22;
   const nodeWidth = 230;
-  const crossGap = 24;
-  const rankGap = 118;
+  const crossGap = 16;
+  const rankGap = state.orientation === 'horizontal'
+    ? Math.max(50, ...state.graph.edges.map(edge => (edge.label?.length || 0) * 7 + 18))
+    : 44;
   cards.forEach(card => { card.style.width = `${nodeWidth}px`; });
-  const nodeHeight = Math.max(196, ...cards.map(card => card.offsetHeight));
+  const nodeHeight = Math.max(108, ...cards.map(card => card.offsetHeight));
   const maxAcross = Math.max(1, ...state.ranks.map(group => group.length));
   if (state.orientation === 'horizontal') {
     state.sceneWidth = (pad * 2) + (rankCount * nodeWidth) + ((rankCount - 1) * rankGap);
@@ -266,6 +324,7 @@ function layoutNodes() {
     state.sceneWidth = (pad * 2) + (maxAcross * nodeWidth) + ((maxAcross - 1) * crossGap);
     state.sceneHeight = (pad * 2) + (rankCount * nodeHeight) + ((rankCount - 1) * rankGap);
   }
+  $('#graph').style.setProperty('--scene-height', `${state.sceneHeight + 56}px`);
   const scene = $('#scene');
   scene.style.width = `${state.sceneWidth}px`;
   scene.style.height = `${state.sceneHeight}px`;
@@ -280,7 +339,7 @@ function layoutNodes() {
         ? pad + (rank * (nodeWidth + rankGap))
         : crossStart + (index * (nodeWidth + crossGap));
       const y = state.orientation === 'horizontal'
-        ? crossStart + (index * (nodeHeight + crossGap))
+        ? crossStart + (index * (nodeHeight + crossGap)) + (nodeHeight - card.offsetHeight) / 2
         : pad + (rank * (nodeHeight + rankGap));
       card.style.transform = `translate(${x}px, ${y}px)`;
       state.positions.set(id, { x, y, width: nodeWidth, height: card.offsetHeight });
@@ -310,7 +369,7 @@ function drawEdges() {
       const sy = source.y + source.height / 2;
       const tx = target.x;
       const ty = target.y + target.height / 2;
-      const bend = Math.max(42, (tx - sx) * .5);
+      const bend = (tx - sx) * .5;
       path = `M ${sx} ${sy} C ${sx + bend} ${sy}, ${tx - bend} ${ty}, ${tx} ${ty}`;
       labelX = (sx + tx) / 2; labelY = ((sy + ty) / 2) - 8;
     } else if (forward) {
@@ -318,7 +377,7 @@ function drawEdges() {
       const sy = source.y + source.height;
       const tx = target.x + target.width / 2;
       const ty = target.y;
-      const bend = Math.max(42, (ty - sy) * .5);
+      const bend = (ty - sy) * .5;
       path = `M ${sx} ${sy} C ${sx} ${sy + bend}, ${tx} ${ty - bend}, ${tx} ${ty}`;
       labelX = ((sx + tx) / 2) + 10; labelY = (sy + ty) / 2;
     } else if (state.orientation === 'horizontal') {
@@ -342,40 +401,29 @@ function drawEdges() {
     const markerIndex = [...state.classColors.keys()].indexOf(edge.classId);
     const marker = markerIndex >= 0 ? `arrow-${markerIndex}` : 'arrow-default';
     const description = [edge.classId, `${edge.source} to ${edge.target}`, edge.label].filter(Boolean).join(' · ');
-    const label = edge.label ? `<text class="edge-label" x="${labelX}" y="${labelY}">${edge.label}</text>` : '';
-    return `<path class="edge-path" style="stroke:${color}" d="${path}" marker-end="url(#${marker})"><title>${description}</title></path>${label}`;
+    const label = edge.label ? `<text class="edge-label" x="${labelX}" y="${labelY}">${escapeHtml(edge.label)}</text>` : '';
+    return `<path class="edge-path" style="stroke:${color}" d="${path}" marker-end="url(#${marker})"><title>${escapeHtml(description)}</title></path>${label}`;
   }).join('');
 }
 
 function applyViewport() {
   $('#scene').style.transform = `translate(${state.viewport.x}px, ${state.viewport.y}px) scale(${state.viewport.scale})`;
+  if (state.editingNodeId) positionEditor();
   $('#zoom-level').textContent = `${Math.round(state.viewport.scale * 100)}%`;
 }
 
-function fitGraph() {
+function fitGraph(overview = true) {
   const graph = $('#graph');
-  const inset = 28;
-  const scale = Math.min(
-    (graph.clientWidth - inset * 2) / state.sceneWidth,
-    (graph.clientHeight - inset * 2) / state.sceneHeight,
-    1
-  );
-  state.viewport.scale = Math.max(.15, scale);
-  state.viewport.x = (graph.clientWidth - state.sceneWidth * state.viewport.scale) / 2;
-  state.viewport.y = (graph.clientHeight - state.sceneHeight * state.viewport.scale) / 2;
+  const fit = Math.min(graph.clientWidth / state.sceneWidth, graph.clientHeight / state.sceneHeight, 1);
+  // Open large networks at a legible scale, starting at the workload end.
+  const scale = overview || fit >= .64 ? fit : 1;
+  state.viewport.scale = scale;
+  state.viewport.x = (graph.clientWidth - state.sceneWidth * scale) / 2;
+  state.viewport.y = (graph.clientHeight - state.sceneHeight * scale) / 2;
+  if (state.orientation === 'horizontal') state.viewport.x = Math.max(0, state.viewport.x);
+  else state.viewport.y = Math.max(0, state.viewport.y);
   state.autoFit = true;
-  state.viewportInitialized = true;
-  applyViewport();
-}
-
-function centerGraphAtReadableScale() {
-  const graph = $('#graph');
-  const scale = Math.min((graph.clientWidth - 56) / state.sceneWidth, 1);
-  state.viewport.scale = Math.max(.25, scale);
-  state.viewport.x = (graph.clientWidth - state.sceneWidth * state.viewport.scale) / 2;
-  state.viewport.y = (graph.clientHeight - state.sceneHeight * state.viewport.scale) / 2;
-  state.autoFit = false;
-  state.viewportInitialized = true;
+  state.overview = overview;
   applyViewport();
 }
 
@@ -400,73 +448,73 @@ function scheduleLayout() {
   state.layoutFrame = requestAnimationFrame(() => {
     layoutNodes();
     drawEdges();
-    if (!state.viewportInitialized) centerGraphAtReadableScale();
-    else if (state.autoFit) fitGraph();
+    if (state.autoFit) fitGraph(state.overview);
     else applyViewport();
   });
 }
 
 function setSolvedStatus() {
-  const model = state.lastData?.model;
-  if (!model?.method) setStatus('idle', 'Ready to run');
-  else setStatus(model.stable ? 'success' : 'error', model.stable ? 'Solved · stable' : 'Solved · unstable');
+  const {model, nodes} = state.lastData;
+  const solved = !!model.method;
+  const peak = nodes.filter(node => node.kind !== 'delay' && node.metrics?.utilizationPerServer != null)
+    .sort((a, b) => b.metrics.utilizationPerServer - a.metrics.utilizationPerServer)[0];
+  $('#method').textContent = solved ? title(model.method).replace(/ approx$/, '').replace('MSC fesc', 'MSC/FESC') : '';
+  $('#peak').textContent = peak
+    ? `Highest utilization · ${title(peak.label)} ${utilization(peak.metrics.utilizationPerServer)} per ${peak.kind === 'task' ? 'handler' : 'server'}`
+    : '';
+  if (state.dirty) setStatus('warning', solved ? 'Parameters changed. Showing previous results.' : 'Parameters changed');
+  else if (!solved) setStatus('', '');
+  else if (model.converged === false) setStatus('error', 'Solver did not converge');
+  else setStatus(model.stable ? 'success' : 'error',
+    (model.stable ? 'Stable' : 'Unstable') + (model.approximate ? ' · Approximate' : ''));
 }
 
 function syncParameterPreview() {
-  state.parameters?.resources.forEach(resource => {
-    const badge = document.querySelector(`[data-node-id="${CSS.escape(resource.id)}"] .server-badge`);
-    if (badge) badge.textContent = `${resource.servers}×`;
+  state.lastData.nodes.forEach(node => {
+    const card = document.querySelector(`[data-node-id="${CSS.escape(node.id)}"]`);
+    const resource = state.parameters.resources.find(item => item.id === node.id);
+    if (resource) card.querySelector('.capacity').textContent = serverCount(node, resource.servers);
+    if (!node.metrics) card.querySelector('.facts').innerHTML = stationFacts(node);
   });
-  state.lastData?.workloads.forEach(workload => {
-    const parameters = state.parameters?.classes.find(item => item.id === workload.classId);
-    const node = document.querySelector(`[data-node-id="${CSS.escape(workload.id)}"]`);
-    if (!node || !parameters) return;
-    const primary = node.querySelector('.workload-primary');
-    const secondary = node.querySelector('.workload-secondary');
-    if (primary) primary.textContent = workload.workloadType === 'open'
-      ? `${metric(parameters.arrivalRate)} / sec`
-      : `${parameters.customers} users`;
-    if (secondary) secondary.textContent = duration(parameters.thinkTime);
-    const sla = parameters.responseTimeSla;
-    const status = node.querySelector('.workload-sla');
-    node.classList.toggle('sla-met', !state.dirty && workload.slaMet === true);
-    node.classList.toggle('sla-missed', !state.dirty && workload.slaMet === false);
-    node.classList.toggle('sla-pending', state.dirty);
-    if (status) {
-      status.querySelector('strong').textContent = sla == null ? 'No SLA' : state.dirty ? 'Awaiting solve' : workload.slaMet === true ? 'SLA met' : workload.slaMet === false ? 'SLA missed' : 'Not solved';
-      status.querySelector('span').textContent = sla == null ? '' : state.dirty ? duration(sla) : `${duration(workload.responseTime)} / ${duration(sla)}`;
-    }
+  state.lastData.workloads.forEach(workload => {
+    const card = document.querySelector(`[data-node-id="${CSS.escape(workload.id)}"]`);
+    card.querySelector('.facts').innerHTML = workloadFacts(workload);
   });
+  scheduleLayout();
 }
 
 function updateDirtyState() {
   state.dirty = JSON.stringify(state.parameters) !== JSON.stringify(state.solvedParameters);
-  document.body.classList.toggle('parameters-dirty', state.dirty);
+  const solved = !!state.lastData.model.method;
   $('#stale-banner').hidden = !state.dirty;
+  syncSimulationControls();
   $('#reset-parameters').disabled = !state.dirty;
-  $('#parameter-state').textContent = state.dirty ? 'Changed since last solve' : 'Matches last solve';
-  $('#parameter-state').classList.toggle('dirty', state.dirty);
-  $('#solve-button').querySelector('span').textContent = state.dirty ? 'Run updated solve' : 'Run solve';
-  $('#solve-parameters').textContent = state.dirty ? 'Run updated solve' : 'Run solve';
-  if (state.dirty) setStatus('warning', 'Parameters changed · solve required');
-  else setSolvedStatus();
+  $('#parameter-state').textContent = state.dirty ? 'Unsolved changes' : solved ? 'Matches last solve' : 'Original inputs';
+  $('#parameter-state').className = state.dirty ? 'warning' : 'muted';
+  $('#solve-button').textContent = $('#solve-parameters').textContent = state.dirty ? 'Run updated solve' : 'Run solve';
+  setSolvedStatus();
   syncParameterPreview();
-  if (state.lastData) renderClasses(state.lastData.classes);
 }
 
 function render(data) {
+  closeInlineEditor();
+  showModel();
   state.lastData = data;
-  state.editingNodeId = null;
   state.parameters = deepClone(data.parameters);
   state.solvedParameters = deepClone(data.parameters);
   state.dirty = false;
   state.classColors = new Map(data.classes.map((item, index) => [item.id, palette[index % palette.length]]));
   state.graph = {...data, nodes: [...data.workloads, ...data.nodes]};
   $('#model-title').textContent = title(data.model.id);
-  $('#station-count').textContent = data.nodes.length;
-  $('#class-count').textContent = data.classes.length;
-  $('#method').textContent = data.model.method ? title(data.model.method) : '—';
-  if (!state.simulation.result && data.simulation) {
+  const count = (n, label) => `${n} ${label}${n === 1 ? '' : 's'}`;
+  const tasks = data.parameters.tasks.length;
+  $('#network-size').textContent = [count(data.nodes.length - tasks, 'station'),
+    ...(tasks ? [count(tasks, 'task')] : []), count(data.classes.length, 'workload')].join(' · ');
+  $('#orientation').value = state.orientation;
+  $('#edit-parameters').disabled = $('#solve-button').disabled = false;
+  if (!state.simulation.initialized && data.simulation) {
+    state.simulation.initialized = true;
+    $('#simulation-options').open = !!(data.simulation.seed || data.simulation.startTime || data.simulation.displayTimeZone);
     $('#sim-duration').value = data.simulation.duration;
     $('#sim-period').value = data.simulation.samplePeriod;
     $('#sim-warmup').value = data.simulation.warmUp;
@@ -476,17 +524,23 @@ function render(data) {
     $('#sim-time-unit').value = data.simulation.timeUnit || 'seconds';
   }
   $('#nodes').innerHTML = data.workloads.map(renderWorkload).join('') + data.nodes.map(renderNode).join('');
-  $('#legend').innerHTML = data.classes.map(item => `<span class="legend-item"><i class="legend-line" style="background:${state.classColors.get(item.id)}"></i>${title(item.id)}</span>`).join('');
+  $('#legend').innerHTML = data.classes.length < 2 ? '' : data.classes.map(item => `<span class="legend-item"><i class="legend-line" style="background:${state.classColors.get(item.id)}"></i>${htmlTitle(item.id)}</span>`).join('');
   renderParameterEditor();
   renderClasses(data.classes);
   updateDirtyState();
-  scheduleLayout();
-  if (state.simulation.result) requestAnimationFrame(() => renderTopologySimulationFrame(state.simulation.playhead));
 }
 
 function setStatus(kind, label) {
-  $('#status-dot').className = `status-dot ${kind}`;
+  $('#solver-status').className = kind;
   $('#solver-status').textContent = label;
+}
+
+function setSolveProgress(kind, label) {
+  setStatus(kind, label);
+  if ($('#parameter-panel').open) {
+    $('#parameter-state').textContent = label;
+    $('#parameter-state').className = kind;
+  }
 }
 
 async function loadModel() {
@@ -495,32 +549,31 @@ async function loadModel() {
     if (!response.ok) throw new Error('Could not load model');
     const data = await response.json();
     render(data);
-    if (data.model.method) setStatus(data.model.stable ? 'success' : 'error', data.model.stable ? 'Solved · stable' : 'Solved · unstable');
-  } catch (error) { setStatus('error', error.message); }
+  } catch (error) {
+    $('#model-title').textContent = 'Model unavailable';
+    setStatus('error', error.message);
+  }
 }
 
 function openParameterPanel() {
   closeInlineEditor();
-  $('#parameter-backdrop').hidden = false;
-  $('#parameter-panel').classList.add('open');
-  $('#parameter-panel').setAttribute('aria-hidden', 'false');
-  setTimeout(() => $('#parameter-panel input')?.focus(), 220);
-}
-
-function closeParameterPanel(returnFocus = true) {
-  $('#parameter-panel').classList.remove('open');
-  $('#parameter-panel').setAttribute('aria-hidden', 'true');
-  $('#parameter-backdrop').hidden = true;
-  if (returnFocus) $('#edit-parameters').focus();
+  showModel();
+  $('#parameter-panel').showModal();
+  $('#parameter-form input')?.focus();
 }
 
 $('#edit-parameters').addEventListener('click', openParameterPanel);
-$('#close-parameters').addEventListener('click', closeParameterPanel);
-$('#parameter-backdrop').addEventListener('click', closeParameterPanel);
+$('#parameter-panel').addEventListener('click', event => {
+  const panel = event.currentTarget;
+  if (event.target === panel && event.clientX < panel.getBoundingClientRect().left) panel.close();
+});
+$('#close-parameters').addEventListener('click', () => $('#parameter-panel').close());
+$('#parameter-form').addEventListener('submit', event => {
+  event.preventDefault();
+  solveModel();
+});
 document.addEventListener('keydown', event => {
-  if (event.key !== 'Escape') return;
-  if ($('#parameter-panel').classList.contains('open')) closeParameterPanel();
-  else if (state.editingNodeId) closeInlineEditor({focus: true});
+  if (event.key === 'Escape' && state.editingNodeId) closeInlineEditor({focus: true});
 });
 
 function applyParameterInput(input) {
@@ -560,13 +613,15 @@ async function solveModel() {
     invalidInlineInput.focus();
     return;
   }
-  if (state.parameters && !form.reportValidity()) {
-    openParameterPanel();
+  if (!form.checkValidity()) {
+    if (!$('#parameter-panel').open) openParameterPanel();
+    form.reportValidity();
     return;
   }
+  showModel();
   const buttons = [$('#solve-button'), $('#solve-parameters')];
   buttons.forEach(button => { button.disabled = true; });
-  setStatus('running', 'Solving network…');
+  setSolveProgress('running', 'Solving network…');
   try {
     const response = await fetch('/api/solve', {
       method: 'POST',
@@ -575,8 +630,9 @@ async function solveModel() {
     });
     const data = await response.json();
     if (!response.ok) throw new Error(data.error || 'Solve failed');
+    $('#parameter-panel').close();
     render(data);
-  } catch (error) { setStatus('error', error.message); }
+  } catch (error) { setSolveProgress('error', error.message); }
   finally { buttons.forEach(button => { button.disabled = false; }); }
 }
 
@@ -591,12 +647,26 @@ $('#orientation').addEventListener('change', event => {
 
 $('#zoom-in').addEventListener('click', () => zoomGraph(1.2));
 $('#zoom-out').addEventListener('click', () => zoomGraph(1 / 1.2));
-$('#fit-graph').addEventListener('click', fitGraph);
+$('#fit-graph').addEventListener('click', () => fitGraph());
 
 const graphElement = $('#graph');
 const nodesElement = $('#nodes');
 
-nodesElement.addEventListener('click', event => {
+graphElement.addEventListener('toggle', positionEditor, true);
+nodesElement.addEventListener('focusin', event => {
+  const card = event.target.closest('.node');
+  if (!card || !card.matches(':focus-visible')) return;
+  const rect = card.getBoundingClientRect();
+  const graph = graphElement.getBoundingClientRect();
+  if (rect.left >= graph.left && rect.right <= graph.right &&
+      rect.top >= graph.top && rect.bottom <= graph.bottom) return;
+  state.viewport.x += graph.left + graph.width / 2 - rect.left - rect.width / 2;
+  state.viewport.y += graph.top + graph.height / 2 - rect.top - rect.height / 2;
+  state.autoFit = false;
+  applyViewport();
+});
+
+graphElement.addEventListener('click', event => {
   if (event.target.closest('.inline-editor-close')) {
     closeInlineEditor({focus: true});
     return;
@@ -613,7 +683,7 @@ nodesElement.addEventListener('keydown', event => {
   toggleInlineEditor(card.dataset.nodeId);
 });
 
-nodesElement.addEventListener('input', event => {
+graphElement.addEventListener('input', event => {
   const input = event.target.closest('.inline-node-editor input[data-scope]');
   if (!input) return;
   applyParameterInput(input);
@@ -621,13 +691,14 @@ nodesElement.addEventListener('input', event => {
 });
 
 graphElement.addEventListener('wheel', event => {
-  event.preventDefault();
   if (event.target.closest('.inline-node-editor')) return;
+  event.preventDefault();
   zoomGraph(Math.exp(-event.deltaY * .0015), event.clientX, event.clientY);
 }, { passive: false });
 
 graphElement.addEventListener('pointerdown', event => {
-  if (event.button !== 0 || event.target.closest('.node')) return;
+  if (event.button !== 0 || event.target.closest('.node, .inline-node-editor')) return;
+  closeInlineEditor();
   graphElement.setPointerCapture(event.pointerId);
   graphElement.classList.add('is-panning');
   state.pan = {
@@ -656,7 +727,7 @@ function stopPanning(event) {
 graphElement.addEventListener('pointerup', stopPanning);
 graphElement.addEventListener('pointercancel', stopPanning);
 graphElement.addEventListener('dblclick', event => {
-  if (!event.target.closest('.node')) fitGraph();
+  if (!event.target.closest('.node, .inline-node-editor')) fitGraph();
 });
 graphElement.addEventListener('keydown', event => {
   if (event.target.closest('input, button, summary')) return;
@@ -676,11 +747,23 @@ graphElement.addEventListener('keydown', event => {
 });
 
 const simulationCanvases = [...document.querySelectorAll('.simulation-panel canvas')];
-const simulationPalette = ['#166a52', '#2563eb', '#d97706', '#be185d', '#7c3aed', '#0891b2', '#b84d42'];
+function syncSimulationControls() {
+  const sim = state.simulation;
+  const stale = sim.result && sim.model !== JSON.stringify(state.parameters);
+  $('#simulation-note').hidden = !state.dirty;
+  $('#simulation-stale').hidden = !stale;
+  $('#simulation-playback').hidden = !sim.result || stale;
+  $('#run-simulation').disabled = $('#replay-simulation').disabled = sim.running || state.dirty;
+  $('#cancel-simulation').hidden = $('#simulation-progress').hidden = !sim.running;
+  $('#simulation-seed-label').hidden = $('#reset-time-range').hidden =
+    $('#replay-simulation').hidden = $('.simulation-hint').hidden = !sim.result;
+}
 
 function setSimulationStatus(kind, label) {
-  $('#simulation-dot').className = `status-dot ${kind}`;
+  state.simulation.running = kind === 'running';
+  $('#simulation-status').className = kind;
   $('#simulation-status').textContent = label;
+  syncSimulationControls();
 }
 
 function simulationTimeline() {
@@ -688,12 +771,8 @@ function simulationTimeline() {
 }
 
 function relativeTimeLabel(time) {
-  const unit = simulationTimeline().timeUnit || 'seconds';
+  const unit = unitSymbols[simulationTimeline().timeUnit] || 's';
   return `t+${metric(time)} ${unit}`;
-}
-
-function simulationUnitSingular() {
-  return ({milliseconds: 'millisecond', seconds: 'second', minutes: 'minute', hours: 'hour'})[simulationTimeline().timeUnit] || 'second';
 }
 
 function simulationDuration(value) {
@@ -713,7 +792,7 @@ function absoluteSimulationDate(time) {
 
 function formatSimulationTime(time, compact = false) {
   const date = absoluteSimulationDate(time);
-  if (!date) return compact ? `${metric(time)} ${simulationTimeline().timeUnit || 'seconds'}` : relativeTimeLabel(time);
+  if (!date) return compact ? `${metric(time)} ${unitSymbols[simulationTimeline().timeUnit] || 's'}` : relativeTimeLabel(time);
   const timeline = simulationTimeline();
   try {
     const formatted = new Intl.DateTimeFormat(undefined, compact
@@ -731,53 +810,54 @@ function selectedSimulationBucket(time = state.simulation.playhead) {
   return series.find(bucket => time >= bucket.start && time < bucket.end) || series.at(-1);
 }
 
+function showingSimulation() {
+  return !!state.simulation.frame;
+}
+
+function showModel() {
+  if (!showingSimulation()) return;
+  pauseSimulationPlayback();
+  state.simulation.frame = null;
+  $('#toggle-frame').textContent = 'Show simulation';
+  $('#graph').classList.remove('simulated');
+  $('#results-title').textContent = 'Workload results';
+  setSolvedStatus();
+  state.lastData.nodes.forEach(node => {
+    const facts = document.querySelector(`[data-node-id="${CSS.escape(node.id)}"] .facts`);
+    facts.innerHTML = stationFacts(node, node.metrics);
+  });
+  syncParameterPreview();
+}
+
 function renderTopologySimulationFrame(time = state.simulation.playhead) {
   const bucket = selectedSimulationBucket(time);
-  if (!bucket || !state.lastData) return;
-  const classValues = Object.values(bucket.classes || {}).map(value => value.throughput || 0);
-  const maximumThroughput = Math.max(1e-12, ...classValues);
-
+  if (!bucket || bucket === state.simulation.frame || $('#simulation-playback').hidden) return;
+  if ($('#parameter-panel').open || state.editingNodeId) return;
+  if (!showingSimulation()) {
+    $('#graph').classList.add('simulated');
+    $('#results-title').textContent = 'Analytic workload results';
+    $('#toggle-frame').textContent = 'Show model';
+    $('#method').textContent = $('#peak').textContent = '';
+    scheduleLayout();
+  }
+  state.simulation.frame = bucket;
+  setStatus('', `Simulation · ${formatSimulationTime(bucket.start, true)} – ${formatSimulationTime(bucket.end, true)}`);
   state.lastData.nodes.forEach(node => {
-    const card = document.querySelector(`.node[data-node-id="${CSS.escape(node.id)}"]`);
+    const facts = document.querySelector(`[data-node-id="${CSS.escape(node.id)}"] .facts`);
     const values = bucket.nodes?.[node.id] || bucket.tasks?.[node.id];
-    if (!card || !values) return;
-    const fields = card.querySelectorAll('.metrics strong');
-    const labels = card.querySelectorAll('.metrics span');
-    if (fields.length >= 4) {
-      labels[0].textContent = 'Busy servers';
-      labels[1].textContent = 'Population';
-      labels[2].textContent = 'Residence';
-      labels[3].textContent = 'Capacity util.';
-      fields[0].textContent = metric(values.utilization);
-      fields[1].textContent = metric(values.queueLength);
-      fields[2].textContent = simulationDuration(values.residenceTime);
-      fields[3].textContent = utilization(values.utilizationPerServer, 1);
-    }
-    const heat = Math.min(.22, Math.max(0, values.utilizationPerServer || 0) * .22);
-    card.style.setProperty('--simulation-heat', heat);
-    card.classList.add('simulation-frame-active');
+    facts.innerHTML = values ? stationFacts(node, values, true) : 'No samples';
   });
-
   state.lastData.workloads.forEach(workload => {
-    const card = document.querySelector(`.node[data-node-id="${CSS.escape(workload.id)}"]`);
+    const facts = document.querySelector(`[data-node-id="${CSS.escape(workload.id)}"] .facts`);
     const values = bucket.classes?.[workload.classId];
-    if (!card || !values) return;
-    card.querySelector('.workload-primary-label').textContent = workload.workloadType === 'open' ? 'Throughput' : 'At resources';
-    card.querySelector('.workload-primary').textContent = workload.workloadType === 'open'
-      ? `${metric(values.throughput)} / ${simulationUnitSingular()}`
-      : metric(values.queueLength);
-    card.querySelector('.workload-secondary-label').textContent = 'Response';
-    card.querySelector('.workload-secondary').textContent = simulationDuration(values.responseTime);
-    const sla = card.querySelector('.workload-sla');
-    if (sla) {
-      sla.querySelector('strong').textContent = values.responseTimeSla == null ? 'No SLA' : values.slaMet ? 'SLA met' : 'SLA missed';
-      sla.querySelector('span').textContent = values.responseTimeSla == null ? '' : `${simulationDuration(values.responseTime)} / ${simulationDuration(values.responseTimeSla)}`;
-    }
-    const heat = Math.min(.18, Math.max(0, values.throughput || 0) / maximumThroughput * .18);
-    card.style.setProperty('--simulation-heat', heat);
-    card.classList.add('simulation-frame-active');
+    facts.innerHTML = values ? workloadFacts(workload, values) : 'No samples';
   });
 }
+
+$('#toggle-frame').addEventListener('click', () => {
+  if (showingSimulation()) showModel();
+  else renderTopologySimulationFrame();
+});
 
 function setSimulationPlayhead(time, {render = true} = {}) {
   const result = state.simulation.result;
@@ -797,6 +877,7 @@ function pauseSimulationPlayback() {
   if (state.simulation.playbackFrame) cancelAnimationFrame(state.simulation.playbackFrame);
   state.simulation.playbackFrame = null;
   $('#simulation-play').textContent = 'Play';
+  $('#simulation-play').setAttribute('aria-label', 'Play simulation');
 }
 
 function playbackUnitsPerSecond() {
@@ -822,10 +903,12 @@ function playbackTick(timestamp) {
 
 function startSimulationPlayback() {
   if (!state.simulation.result) return;
+  renderTopologySimulationFrame();
   if (state.simulation.playhead >= state.simulation.result.duration) setSimulationPlayhead(0);
   state.simulation.playing = true;
   state.simulation.lastPlaybackAt = null;
   $('#simulation-play').textContent = 'Pause';
+  $('#simulation-play').setAttribute('aria-label', 'Pause simulation');
   state.simulation.playbackFrame = requestAnimationFrame(playbackTick);
 }
 
@@ -847,7 +930,7 @@ function hiddenSeries(scope, metric) {
 
 function chartGeometry(canvas) {
   const dpr = window.devicePixelRatio || 1;
-  const width = Math.max(320, canvas.clientWidth);
+  const width = canvas.clientWidth;
   const height = Math.max(180, canvas.clientHeight);
   if (canvas.width !== Math.round(width * dpr) || canvas.height !== Math.round(height * dpr)) {
     canvas.width = Math.round(width * dpr);
@@ -856,6 +939,10 @@ function chartGeometry(canvas) {
   const context = canvas.getContext('2d');
   context.setTransform(dpr, 0, 0, dpr, 0, 0);
   return {context, width, height, left: 48, right: width - 14, top: 12, bottom: height - 29};
+}
+
+function chartValue(key, value) {
+  return key === 'utilizationPerServer' ? utilization(value) : metric(value);
 }
 
 function drawSimulationChart(canvas) {
@@ -873,12 +960,12 @@ function drawSimulationChart(canvas) {
     .flatMap(([, points]) => points.filter(p => p.time >= rangeStart && p.time <= rangeEnd && Number.isFinite(p.value)).map(p => p.value));
   const maximum = Math.max(1e-12, ...visibleValues);
   ctx.strokeStyle = '#dce2df'; ctx.lineWidth = 1;
-  ctx.fillStyle = '#64748b'; ctx.font = '10px ui-monospace, monospace';
+  ctx.fillStyle = '#64748b'; ctx.font = '12px system-ui, sans-serif';
   for (let index = 0; index < 5; index += 1) {
     const y = top + (index / 4) * (bottom - top);
     ctx.beginPath(); ctx.moveTo(left, y); ctx.lineTo(right, y); ctx.stroke();
     const value = maximum * (1 - index / 4);
-    ctx.fillText(metric === 'utilizationPerServer' ? `${metricFormat(value * 100, 1)}%` : metricFormat(value), 3, y + 3);
+    ctx.fillText(chartValue(metric, value), 3, y + 3);
   }
   ctx.fillText(formatSimulationTime(rangeStart, true), left, height - 8);
   const endLabel = formatSimulationTime(rangeEnd, true);
@@ -887,7 +974,7 @@ function drawSimulationChart(canvas) {
   const yFor = value => bottom - (value / maximum) * (bottom - top);
   [...allSeries.entries()].forEach(([id, points], index) => {
     if (hidden.has(id)) return;
-    ctx.strokeStyle = simulationPalette[index % simulationPalette.length];
+    ctx.strokeStyle = palette[index % palette.length];
     ctx.lineWidth = 2; ctx.beginPath();
     let started = false;
     points.forEach(point => {
@@ -904,8 +991,9 @@ function drawSimulationChart(canvas) {
     ctx.beginPath(); ctx.moveTo(x, top); ctx.lineTo(x, bottom); ctx.stroke(); ctx.setLineDash([]);
   }
   const legend = canvas.parentElement.querySelector('.chart-legend');
+  if (legend.childElementCount) return;
   legend.innerHTML = [...allSeries.keys()].map((id, index) =>
-    `<button type="button" data-series-id="${id}" data-scope="${scope}" data-metric="${metric}" class="${hidden.has(id) ? 'hidden-series' : ''}" style="--series-color:${simulationPalette[index % simulationPalette.length]}">${title(id)}</button>`
+    `<button type="button" data-series-id="${escapeHtml(id)}" data-scope="${scope}" data-metric="${metric}" aria-pressed="true" style="--series-color:${palette[index % palette.length]}">${htmlTitle(id)}</button>`
   ).join('');
 }
 
@@ -928,7 +1016,7 @@ function showSimulationTooltip(canvas, event, time) {
   const hidden = hiddenSeries(scope, metric);
   const rows = Object.entries(bucket[scope] || {})
     .filter(([id]) => !hidden.has(id))
-    .map(([id, values]) => `<div>${title(id)}: ${values[metric] == null ? '—' : metricFormat(values[metric])}</div>`)
+    .map(([id, values]) => `<div>${htmlTitle(id)}: ${chartValue(metric, values[metric])}</div>`)
     .join('');
   const tooltip = $('#simulation-tooltip');
   tooltip.innerHTML = `<strong>${formatSimulationTime(bucket.start)} – ${formatSimulationTime(bucket.end)}</strong>${rows}`;
@@ -951,14 +1039,14 @@ simulationCanvases.forEach(canvas => {
     const time = chartTimeAt(canvas, event.clientX);
     state.simulation.hoverTime = time;
     renderSimulationCharts();
-    renderTopologySimulationFrame(time);
+    if (showingSimulation()) renderTopologySimulationFrame(time);
     showSimulationTooltip(canvas, event, time);
   });
   canvas.addEventListener('pointerleave', () => {
     if (!state.simulation.drag) state.simulation.hoverTime = null;
     $('#simulation-tooltip').hidden = true;
     renderSimulationCharts();
-    renderTopologySimulationFrame(state.simulation.playhead);
+    if (showingSimulation()) renderTopologySimulationFrame(state.simulation.playhead);
   });
   canvas.addEventListener('pointerdown', event => {
     if (!state.simulation.result || event.button !== 0) return;
@@ -1006,6 +1094,9 @@ $('#simulation-dashboard').addEventListener('click', event => {
     hidden.clear(); ids.filter(id => id !== button.dataset.seriesId).forEach(id => hidden.add(id));
   } else if (hidden.has(button.dataset.seriesId)) hidden.delete(button.dataset.seriesId);
   else hidden.add(button.dataset.seriesId);
+  for (const item of button.parentElement.children) {
+    item.setAttribute('aria-pressed', String(!hidden.has(item.dataset.seriesId)));
+  }
   renderSimulationCharts();
 });
 
@@ -1021,28 +1112,30 @@ async function pollSimulation() {
       state.simulation.pollTimer = setTimeout(pollSimulation, 250);
       return;
     }
-    $('#run-simulation').disabled = false;
-    $('#cancel-simulation').disabled = true;
     if (job.status === 'complete') {
       pauseSimulationPlayback();
       state.simulation.result = job.result;
+      state.simulation.model = state.simulation.pendingModel;
+      simulationCanvases.forEach(canvas => {
+        canvas.nextElementSibling.replaceChildren();
+        const key = canvas.dataset.metric;
+        const unit = unitSymbols[simulationTimeline().timeUnit];
+        canvas.previousElementSibling.dataset.unit = key === 'throughput' ? ` (/${unit})` :
+          key.endsWith('Time') ? ` (${unit})` : '';
+      });
       state.simulation.range = [0, job.result.duration];
       state.simulation.hoverTime = null;
       state.simulation.hidden.clear();
       $('#simulation-dashboard').hidden = false;
-      $('#simulation-playback').hidden = false;
       $('#simulation-scrubber').min = 0;
       $('#simulation-scrubber').max = job.result.duration;
       $('#simulation-scrubber').step = Math.max(job.result.samplePeriod / 10, 1e-9);
       $('#simulation-seed-label').textContent = `seed ${job.result.rng.seed}`;
       $('#simulation-progress').value = 1;
-      $('#replay-simulation').disabled = false;
-      $('#reset-time-range').disabled = false;
       setSimulationStatus('success', 'Simulation complete');
       setSimulationPlayhead(0);
     } else setSimulationStatus(job.status === 'cancelled' ? 'warning' : 'error', job.error || title(job.status));
   } catch (error) {
-    $('#run-simulation').disabled = false; $('#cancel-simulation').disabled = true;
     setSimulationStatus('error', error.message);
   }
 }
@@ -1059,13 +1152,27 @@ async function runSimulation() {
   try { if (displayTimeZone) new Intl.DateTimeFormat('en', {timeZone: displayTimeZone}); }
   catch (_) { validZone = false; }
   const validStart = !startTime || (/([zZ]|[+-]\d\d:\d\d)$/.test(startTime) && Number.isFinite(Date.parse(startTime)));
-  if (!(duration > 0) || !(samplePeriod > 0) || samplePeriod > duration || !(warmUp >= 0) ||
-      (seed && !/^[0-9a-fA-F]{32}$/.test(seed)) || !validStart || !validZone) {
-    setSimulationStatus('error', 'Check duration, bucket, warm-up, seed, start time, and time zone'); return;
+  const invalid = [
+    [!(duration > 0), 'duration', 'Duration must be positive.'],
+    [!(samplePeriod > 0) || samplePeriod > duration, 'period', 'Choose a positive interval no longer than the duration.'],
+    [!(warmUp >= 0), 'warmup', 'Warm-up must be zero or greater.'],
+    [seed && !/^[0-9a-fA-F]{32}$/.test(seed), 'seed', 'Enter 32 hexadecimal digits or leave the seed blank.'],
+    [!validStart, 'start-time', 'Include a date, time and UTC offset, such as 2026-07-20T13:00:00Z.'],
+    [!validZone, 'time-zone', 'Enter a time zone such as America/Chicago.']
+  ].find(([failed]) => failed);
+  if (invalid) {
+    const field = $(`#sim-${invalid[1]}`);
+    if (field.closest('details')) field.closest('details').open = true;
+    field.focus();
+    setSimulationStatus('error', invalid[2]);
+    return;
   }
-  pauseSimulationPlayback();
-  $('#run-simulation').disabled = true; $('#cancel-simulation').disabled = false;
-  $('#simulation-progress').value = 0; setSimulationStatus('running', 'Starting simulation…');
+  showModel();
+  closeInlineEditor();
+  state.simulation.pendingModel = JSON.stringify(state.solvedParameters);
+  state.simulation.jobId = null;
+  $('#simulation-progress').value = 0;
+  setSimulationStatus('running', 'Starting simulation…');
   try {
     const response = await fetch('/api/simulations', {
       method: 'POST', headers: {'Content-Type': 'application/edn; charset=utf-8'},
@@ -1077,7 +1184,6 @@ async function runSimulation() {
     state.simulation.jobId = job.id;
     pollSimulation();
   } catch (error) {
-    $('#run-simulation').disabled = false; $('#cancel-simulation').disabled = true;
     setSimulationStatus('error', error.message);
   }
 }

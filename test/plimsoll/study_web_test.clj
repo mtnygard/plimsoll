@@ -50,3 +50,28 @@
             (is (= 200 (.statusCode status)))
             (is (str/includes? (.body status) "browser-study")))
           (finally (stop)))))))
+
+(deftest both-browser-pages-serve-their-linked-assets
+  (with-temp-study
+    (fn [root]
+      (study/init-study! root "browser-assets" nil)
+      (let [client (HttpClient/newHttpClient)
+            fetch (fn [url]
+                    (.send client
+                           (-> (HttpRequest/newBuilder (URI/create url)) (.GET) (.build))
+                           (HttpResponse$BodyHandlers/ofString)))]
+        (doseq [start [#(gui/start! (gui/demo-model) {:port 0})
+                       #(gui/start-study! root {:port 0})]]
+          (let [{:keys [url stop]} (start)]
+            (try
+              (let [page (.body (fetch url))
+                    links (re-seq #"(?:href|src)=\"(/[^\"]+\.(css|js|svg))\"" page)]
+                (is (seq links))
+                (doseq [[_ path extension] links]
+                  (let [response (fetch (str url path))
+                        mime ({"css" "text/css" "js" "text/javascript" "svg" "image/svg+xml"}
+                              extension)]
+                    (is (= 200 (.statusCode response)) path)
+                    (is (str/starts-with? (.orElse (.firstValue (.headers response) "Content-Type") "")
+                                          mime) path))))
+              (finally (stop)))))))))

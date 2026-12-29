@@ -2,11 +2,13 @@ const state = { revision: 0, payload: null };
 const token = window.PLIMSOLL_STUDY_TOKEN;
 const byId = id => document.getElementById(id);
 
-function toast(message) {
-  const node = byId("toast");
-  node.textContent = message;
-  node.classList.add("show");
-  setTimeout(() => node.classList.remove("show"), 3500);
+function status(message, tone = "") {
+  byId("study-status").textContent = message;
+  byId("study-status").className = tone;
+}
+
+function escapeHtml(value) {
+  return String(value).replaceAll("&", "&amp;").replaceAll("<", "&lt;").replaceAll('"', "&quot;");
 }
 
 async function api(path, options = {}) {
@@ -28,7 +30,10 @@ async function api(path, options = {}) {
 }
 
 function fieldTarget(target) {
-  return [target.entity, target.id, target.resource || "", target.field].join(" · ");
+  if (target.id === "*") return `Include at least one ${target.entity}.`;
+  if (target.field === "included") return `Decide whether to include ${target.id}.`;
+  const field = target.field.replaceAll("-", " ");
+  return [target.id, target.resource, field].filter(Boolean).join(" · ");
 }
 
 function input(card, name) {
@@ -37,48 +42,45 @@ function input(card, name) {
 
 function resourceCard(resource, decisions) {
   const card = document.createElement("article");
-  card.className = "card resource";
+  card.className = "resource";
   card.dataset.id = resource.id;
   const capacity = resource.capacity || {};
+  const observed = capacity["constant?"] ? `${capacity.value ?? capacity.median} (constant)`
+    : capacity.min != null ? `${capacity.min}–${capacity.max} (median ${capacity.median})` : "Unavailable";
   card.innerHTML = `
-    <div class="card-top">
-      <div><span class="badge">${resource["candidate-type"] || "service"}</span><h3>${resource.id}</h3></div>
-      <label>Include <input data-field="included" type="checkbox"></label>
-    </div>
-    <div class="fields">
-      <label>Resource kind
-        <select data-field="kind"><option value="queue">queue</option><option value="delay">delay</option><option value="msc">msc</option></select>
-      </label>
-      <label>Servers
-        <input data-field="servers" type="number" min="1" step="1" value="${resource.servers || capacity.median || resource.instances || 1}">
-      </label>
-      <label class="wide">Capacity evidence
-        <input disabled value="${capacity["constant?"] ? "constant" : capacity.min != null ? `${capacity.min} / ${capacity.median} / ${capacity.max}` : "missing"}">
-      </label>
-    </div>`;
+    <label class="include">
+      <input data-field="included" type="checkbox">
+      <span>${escapeHtml(resource.id)}<small>${escapeHtml(resource["candidate-type"] || "service")}</small></span>
+    </label>
+    <label>Kind
+      <select data-field="kind"><option value="queue">Queue</option><option value="delay">Delay</option><option value="msc">MSC</option></select>
+    </label>
+    <label>Servers
+      <input data-field="servers" type="number" min="1" step="1" value="${resource.servers || capacity.median || resource.instances || 1}">
+    </label>
+    <p class="capacity"><span>Observed servers</span>${escapeHtml(observed)}</p>`;
   hydrate(card, "resource", resource.id, decisions);
   return card;
 }
 
 function workloadCard(workload, decisions) {
   const card = document.createElement("article");
-  card.className = "card workload";
+  card.className = "workload";
   card.dataset.id = workload.id;
   const demands = Object.entries(workload.demands || {}).map(([resource, demand]) => `
-    <div class="demand" data-resource="${resource}">
-      <strong>${resource}</strong>
+    <div class="demand" data-resource="${escapeHtml(resource)}">
+      <strong>${escapeHtml(resource)}</strong>
       <label>Visits<input data-field="visits" type="number" min="0" step="any" value="${demand.visits ?? ""}"></label>
       <label>Service time (s)<input data-field="service-time" type="number" min="0" step="any" value="${demand["service-time"] ?? ""}"></label>
     </div>`).join("");
   card.innerHTML = `
-    <div class="card-top">
-      <div><span class="badge">open workload</span><h3>${workload.id}</h3><small>${workload.operation || ""}</small></div>
-      <label>Include <input data-field="included" type="checkbox"></label>
-    </div>
-    <div class="fields">
-      <label>Type<select data-field="type"><option value="open">open</option></select></label>
+    <label class="include">
+      <input data-field="included" type="checkbox">
+      <span>${escapeHtml(workload.id)}<small>Open workload${workload.operation ? " · " + escapeHtml(workload.operation) : ""}</small></span>
+    </label>
+    <div class="workload-fields">
       <label>Arrival rate (/s)<input data-field="arrival-rate" type="number" min="0" step="any" value="${workload["arrival-rate"] ?? ""}"></label>
-      <label class="wide">Route<input data-field="route" value="${(workload.route || []).join(", ")}"></label>
+      <label>Route (comma-separated)<input data-field="route" value="${escapeHtml((workload.route || []).join(", "))}"></label>
       ${demands}
     </div>`;
   hydrate(card, "workload", workload.id, decisions);
@@ -135,28 +137,45 @@ function collectDecisions() {
   return decisions;
 }
 
+function updateActions() {
+  const ready = state.payload?.readiness.ready && !state.dirty;
+  byId("accept-baseline").disabled = !ready || state.busy;
+  byId("save-review").disabled = !state.payload || state.busy;
+  byId("accept-baseline").classList.toggle("primary", !!ready);
+  byId("save-review").classList.toggle("primary", !ready);
+  byId("resources").inert = byId("workloads").inert = !!state.busy;
+}
+
 function render(payload) {
   state.payload = payload;
   state.revision = payload.revision;
+  state.dirty = false;
   byId("study-title").textContent = payload.study;
-  byId("study-status").textContent = "Measured facts and analyst decisions remain separate, inspectable artifacts.";
-  byId("stage").textContent = payload.readiness.ready ? "Ready for baseline" : "Review";
-  byId("evidence-count").textContent = (payload.evidence?.observations || []).length;
-  byId("blocking-count").textContent = payload.readiness.blockingCount;
-  byId("revision").textContent = payload.revision;
+  const count = payload.evidence?.observations?.length || 0;
+  byId("study-info").textContent = `Revision ${payload.revision} · ${count} observations`;
+  status(payload.readiness.ready
+    ? "Review saved. You can accept this revision as a baseline."
+    : "Check the resources and workloads to include, then save your review.");
   const decisions = payload.assumptions?.decisions || [];
+  byId("resource-section").hidden = byId("workload-section").hidden = false;
   byId("resources").replaceChildren(...payload.discovery.resources.map(r => resourceCard(r, decisions)));
   byId("workloads").replaceChildren(...payload.discovery.workloads.map(w => workloadCard(w, decisions)));
   const unresolved = payload.readiness.blocking || [];
-  byId("unresolved").innerHTML = unresolved.length
-    ? unresolved.map(t => `<div class="list-item">${fieldTarget(t)}</div>`).join("")
-    : `<div class="empty">All required decisions are resolved.</div>`;
+  byId("pending").hidden = !unresolved.length;
+  byId("blocking-count").textContent = `${unresolved.length} pending decision${unresolved.length === 1 ? "" : "s"} in revision ${payload.revision}`;
+  byId("unresolved").innerHTML = unresolved.map(t => `<li>${escapeHtml(fieldTarget(t))}</li>`).join("");
   const proposals = payload.agentProposals?.proposals || [];
-  byId("proposals").innerHTML = proposals.length
-    ? proposals.map(p => `<div class="list-item"><strong>${fieldTarget(p.target)}</strong><br>${p.rationale}</div>`).join("")
-    : "No proposal artifact imported.";
-  byId("accept-baseline").disabled = !payload.readiness.ready;
+  byId("proposal-section").hidden = !proposals.length;
+  byId("proposals").innerHTML = proposals.map(p =>
+    `<li><strong>${escapeHtml(fieldTarget(p.target))}</strong> ${escapeHtml(p.rationale)}</li>`).join("");
+  updateActions();
 }
+
+document.querySelector("main").addEventListener("input", () => {
+  state.dirty = true;
+  status("Save your changes before accepting a baseline.", "warning");
+  updateActions();
+});
 
 function orderedRun(result) {
   const run = result.result || {};
@@ -178,30 +197,55 @@ async function load() {
   render(await api("/api/study/discovery"));
 }
 
-byId("save-review").addEventListener("click", async () => {
-  try {
-    await api("/api/study/reviews", {
-      method: "POST",
-      body: JSON.stringify({ expectedRevision: state.revision, decisions: collectDecisions() })
-    });
-    await load();
-    toast("Review saved as a new immutable revision.");
-  } catch (error) { toast(error.message); }
-});
-
-byId("accept-baseline").addEventListener("click", async () => {
-  try {
-    const result = await api("/api/study/baselines", {
-      method: "POST",
-      body: JSON.stringify({ expectedRevision: state.revision })
-    });
-    byId("run-section").hidden = false;
-    byId("run-result").textContent = JSON.stringify(orderedRun(result), null, 2);
-    await load();
-    toast("Baseline accepted and solved.");
-  } catch (error) {
-    toast(error.body?.blocking ? `${error.message}: ${error.body.blocking.length} blockers` : error.message);
+async function submitReview(accept) {
+  if (!accept) {
+    for (const field of document.querySelectorAll("article input:not([type=checkbox])")) {
+      if (!input(field.closest("article"), "included").checked) continue;
+      field.required = true;
+      if (!field.reportValidity()) return;
+    }
   }
-});
+  state.busy = true;
+  updateActions();
+  status(accept ? "Solving baseline…" : "Saving review…");
+  try {
+    const body = {expectedRevision: state.revision};
+    if (!accept) body.decisions = collectDecisions();
+    const result = await api(accept ? "/api/study/baselines" : "/api/study/reviews", {
+      method: "POST", body: JSON.stringify(body)
+    });
+    await load();
+    if (accept) {
+      const run = result.result;
+      const summary = [];
+      if (!run.valid || run.solved === false) summary.push("Solve failed");
+      else {
+        summary.push(run.stable ? "Stable" : "Unstable");
+        if (run.approximate) summary.push("Approximate");
+        if (run.checks?.passed === false) summary.push("Checks failed");
+        if (run.warnings?.length) summary.push(`Warnings (${run.warnings.length})`);
+        if (run.bottleneck) summary.push(`Highest utilization at ${run.bottleneck.resource}`);
+      }
+      byId("run-section").hidden = false;
+      byId("baseline-name").textContent = result.model;
+      byId("run-summary").textContent = summary.join(" · ");
+      byId("run-result").textContent = JSON.stringify(orderedRun(result), null, 2);
+      status("Baseline accepted.");
+    } else if (!state.payload.readiness.ready) {
+      status("Review saved. Resolve the pending decisions to accept a baseline.", "warning");
+      byId("pending").open = true;
+    }
+  } catch (error) {
+    status(error.message, "error");
+  } finally {
+    state.busy = false;
+    updateActions();
+  }
+}
 
-load().catch(error => toast(error.message));
+byId("save-review").addEventListener("click", () => submitReview(false));
+byId("accept-baseline").addEventListener("click", () => submitReview(true));
+load().catch(error => {
+  byId("study-title").textContent = "Study unavailable";
+  status(error.body?.code === "discovery-not-found" ? "Import telemetry before reviewing this study." : error.message, "error");
+});

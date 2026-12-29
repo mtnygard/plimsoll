@@ -280,7 +280,10 @@ clojure -M:simulate --model examples/checkout-platform.edn --format png --output
 
 The browser workbench runs simulations in the background and displays six
 synchronized, zoomable metric panels. A play/pause scrubber drives the shared
-chart cursor and topology metrics. Optional `:start-time`,
+chart cursor and topology metrics. Select **Show model** to return to the
+analytic view while keeping the charts. After editing parameters, run the
+updated solve before starting a new simulation. Expand **Seed and clock
+settings** to specify a seed, start time, or time zone. Optional `:start-time`,
 `:display-time-zone`, and `:time-unit` fields add wall-clock labels while the
 engine continues to use relative time. See [Writing Plimsoll Model Files](docs/model-files.md#time-varying-simulation-inputs)
 for curve, distribution, route, and run-setting syntax.

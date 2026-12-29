@@ -2,63 +2,53 @@
 <html lang="en">
 <head>
   <meta charset="utf-8">
-  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Plimsoll · Model discovery</title>
+  <link rel="icon" href="/plimsoll.svg">
+  <link rel="stylesheet" href="/base.css">
   <link rel="stylesheet" href="/study.css">
 </head>
 <body>
   <header>
-    <div>
-      <p class="eyebrow">Plimsoll study</p>
-      <h1 id="study-title">Telemetry model discovery</h1>
-      <p id="study-status">Loading study…</p>
-    </div>
-    <div class="actions">
-      <button id="save-review" class="secondary">Save review</button>
-      <button id="accept-baseline">Accept baseline &amp; solve</button>
+    <div class="topbar">
+      <div class="brand"><img src="/plimsoll.svg" alt="">Plimsoll</div>
+      <h1 id="study-title">Loading study…</h1>
+      <div class="actions">
+        <button id="save-review" class="primary" disabled>Save review</button>
+        <button id="accept-baseline" disabled>Accept baseline &amp; solve</button>
+      </div>
     </div>
   </header>
   <main>
-    <section class="summary-grid">
-      <article><span>Stage</span><strong id="stage">—</strong></article>
-      <article><span>Evidence</span><strong id="evidence-count">—</strong></article>
-      <article><span>Blocking decisions</span><strong id="blocking-count">—</strong></article>
-      <article><span>Revision</span><strong id="revision">—</strong></article>
-    </section>
-
     <section>
       <div class="section-heading">
-        <div><p class="eyebrow">Topology boundary</p><h2>Candidate resources</h2></div>
-        <p>Observed dependencies stay candidates until you include them.</p>
+        <h2>Study review</h2>
+        <span class="muted" id="study-info"></span>
       </div>
-      <div id="resources" class="cards"></div>
+      <p id="study-status" role="status"></p>
+      <details id="pending" hidden>
+        <summary id="blocking-count"></summary>
+        <ul id="unresolved"></ul>
+      </details>
     </section>
-
-    <section>
-      <div class="section-heading">
-        <div><p class="eyebrow">Workload evidence</p><h2>Candidate workloads</h2></div>
-        <p>Confirm every analytic input before creating a model.</p>
-      </div>
-      <div id="workloads" class="cards"></div>
-    </section>
-
-    <section class="split">
-      <div>
-        <div class="section-heading"><div><p class="eyebrow">Review queue</p><h2>Unresolved</h2></div></div>
-        <div id="unresolved" class="list"></div>
-      </div>
-      <div>
-        <div class="section-heading"><div><p class="eyebrow">Optional assistance</p><h2>Agent proposals</h2></div></div>
-        <div id="proposals" class="list empty">No proposal artifact imported.</div>
-      </div>
-    </section>
-
     <section id="run-section" hidden>
-      <div class="section-heading"><div><p class="eyebrow">First analytic run</p><h2>Baseline result</h2></div></div>
-      <pre id="run-result"></pre>
+      <div class="section-heading"><h2>Baseline result</h2><span class="muted" id="baseline-name"></span></div>
+      <p id="run-summary"></p>
+      <details><summary>Full results and observed values</summary><pre id="run-result"></pre></details>
+    </section>
+    <section id="resource-section" hidden>
+      <h2>Resources</h2>
+      <div id="resources"></div>
+    </section>
+    <section id="workload-section" hidden>
+      <h2>Workloads</h2>
+      <div id="workloads"></div>
+    </section>
+    <section id="proposal-section" hidden>
+      <h2>Agent proposals</h2>
+      <ul id="proposals"></ul>
     </section>
   </main>
-  <div id="toast" role="status"></div>
   <script>window.PLIMSOLL_STUDY_TOKEN="__STUDY_TOKEN__";</script>
   <script src="/study.js"></script>
 </body>
